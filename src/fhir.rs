@@ -312,6 +312,25 @@ pub fn point_name(point: &Value) -> Option<&str> {
     point["name"]
         .as_str()
         .or_else(|| point["dataPointName"].as_str())
+        .filter(|n| !n.is_empty())
+}
+
+/// What names a point for its id: Google's name, or, for a point without
+/// one, when it happened (its interval's start or its sample time), so
+/// two unnamed points of a type never share an id.
+pub fn point_key(point: &Value) -> String {
+    if let Some(n) = point_name(point) {
+        return n.to_string();
+    }
+    let when = point.as_object().into_iter().flatten().find_map(|(_, v)| {
+        v["interval"]["startTime"]
+            .as_str()
+            .or_else(|| v["sampleTime"]["physicalTime"].as_str())
+    });
+    match when {
+        Some(t) => format!("at-{t}"),
+        None => point.to_string(),
+    }
 }
 
 struct Obs {
@@ -440,7 +459,7 @@ pub fn sleep(point: &Value, ctx: &Context<'_>) -> Option<Value> {
     let sum = &s["summary"];
     let mut components = Vec::new();
     for st in sum["stagesSummary"].as_array().into_iter().flatten() {
-        let code = match st["type"].as_str()? {
+        let code = match st["type"].as_str().unwrap_or_default() {
             "DEEP" => DEEP,
             "LIGHT" => LIGHT,
             "REM" => REM,
@@ -470,7 +489,7 @@ pub fn sleep(point: &Value, ctx: &Context<'_>) -> Option<Value> {
     let asleep = num(&sum["minutesAsleep"]);
     Some(
         Obs {
-            id: point_id("sleep", point_name(point).unwrap_or_default()),
+            id: point_id("sleep", &point_key(point)),
             tag: SESSION,
             category: "activity",
             code: SLEEP,
@@ -515,7 +534,7 @@ pub fn exercise(point: &Value, ctx: &Context<'_>) -> Option<Value> {
         .unwrap_or("Exercise")
         .to_string();
     let mut obs = Obs {
-        id: point_id("exercise", point_name(point).unwrap_or_default()),
+        id: point_id("exercise", &point_key(point)),
         tag: SESSION,
         category: "activity",
         code: EXERCISE,
@@ -556,7 +575,7 @@ fn sample(
     let q = value(v)?;
     Some(
         Obs {
-            id: point_id(kind, point_name(point).unwrap_or_default()),
+            id: point_id(kind, &point_key(point)),
             tag: SAMPLE,
             category,
             code,
@@ -629,7 +648,7 @@ pub fn steps_sample(point: &Value, ctx: &Context<'_>) -> Option<Value> {
     let n = num(&s["count"])?;
     Some(
         Obs {
-            id: point_id("steps", point_name(point).unwrap_or_default()),
+            id: point_id("steps", &point_key(point)),
             tag: SAMPLE,
             category: "activity",
             code: STEPS_SAMPLE,
@@ -658,7 +677,7 @@ pub fn ecg(point: &Value, ctx: &Context<'_>) -> Option<Value> {
     }
     Some(
         Obs {
-            id: point_id("ecg", point_name(point).unwrap_or_default()),
+            id: point_id("ecg", &point_key(point)),
             tag: SESSION,
             category: "vital-signs",
             code: ECG,
@@ -707,7 +726,7 @@ pub fn irn(point: &Value, ctx: &Context<'_>) -> Option<Value> {
         .unwrap_or(0);
     Some(
         Obs {
-            id: point_id("irn", point_name(point).unwrap_or_default()),
+            id: point_id("irn", &point_key(point)),
             tag: SESSION,
             category: "vital-signs",
             code: IRN,
@@ -802,7 +821,11 @@ pub fn daily_point(data_type: &str, point: &Value, ctx: &Context<'_>) -> Option<
             num(&v["vo2Max"]).map(|x| quantity(x, "mL/kg/min", "mL/kg/min"))
         }
     };
-    let value = value?;
+    // A day whose headline value is missing (a skin temperature before
+    // Google has a baseline) still carries what was measured.
+    if value.is_none() && components.is_empty() {
+        return None;
+    }
     Some(
         daily(
             kind,
@@ -810,7 +833,7 @@ pub fn daily_point(data_type: &str, point: &Value, ctx: &Context<'_>) -> Option<
             category,
             code,
             date,
-            Some(("valueQuantity", value)),
+            value.map(|v| ("valueQuantity", v)),
             components,
         )
         .build(ctx),

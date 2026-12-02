@@ -67,6 +67,12 @@ impl Mock {
             .insert(path_part.into(), status);
     }
 
+    pub fn clear_failures(&self) {
+        let mut s = self.state.lock().unwrap();
+        s.fail_always.clear();
+        s.fail_once.clear();
+    }
+
     pub fn fail_always(&self, path_part: &str, status: u16, body: &str) {
         self.state
             .lock()
@@ -181,7 +187,8 @@ fn route(state: &Arc<Mutex<State>>, hit: &Hit) -> (u16, String) {
     let name = match op {
         ":dailyRollUp" => format!("rollup_{snake}.json"),
         ":reconcile" if dt == "sleep" => "sleep_reconcile.json".into(),
-        ":reconcile" => format!("{snake}.json"),
+        ":reconcile" if fixture(&format!("{snake}.json")).is_some() => format!("{snake}.json"),
+        ":reconcile" => format!("{snake}_list.json"),
         _ => format!("{snake}_list.json"),
     };
     match fixture(&name) {

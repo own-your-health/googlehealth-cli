@@ -150,11 +150,18 @@ fn login(ctx: &Ctx, a: &LoginArgs) -> Result<(), CliError> {
     }
     let label = a.label.clone().or(before.label.clone());
     let changed_account = before.health_user_id.as_deref() != Some(user.as_str());
+    // A category granted now that was not before is missing from past
+    // exports: the next default export reads the last year again.
+    let newly_granted = granted.iter().any(|g| !before.scopes.contains(g));
     ctx.update_profile(&p, |s| {
         s.health_user_id = Some(user.clone());
         s.label = label.clone();
         s.scopes = granted.clone();
         if changed_account {
+            // What Google refused the last account says nothing of this one.
+            s.denied.clear();
+        }
+        if changed_account || newly_granted {
             s.last_export_until = None;
         }
     })?;
@@ -284,6 +291,7 @@ fn logout(ctx: &Ctx, a: &LogoutArgs) -> Result<(), CliError> {
         s.health_user_id = None;
         s.scopes.clear();
         s.last_export_until = None;
+        s.denied.clear();
     })?;
     output::emit(
         ctx.json(),

@@ -114,7 +114,9 @@ impl Ctx {
     }
 
     pub fn config(&self) -> Result<Config, CliError> {
-        self.store.load()
+        let cfg: Config = self.store.load()?;
+        cfg.warn_ignored();
+        Ok(cfg)
     }
 
     /// The profile this command runs as: `--profile`, else

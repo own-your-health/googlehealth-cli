@@ -165,8 +165,8 @@ pub enum ConfigCmd {
     Path,
     /// Show the effective configuration.
     Show,
-    /// Set a key: client_id; api_base, token_url and authorize_url for a
-    /// local test server only.
+    /// Set a key: client_id; api_base, token_url and authorize_url, which
+    /// accept only Google's own https hosts or this machine (a test server).
     Set { key: String, value: String },
     /// Remove a key.
     Unset { key: String },

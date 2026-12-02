@@ -29,6 +29,8 @@ troubleshooting) and the v4 discovery document, read 2026-12-02.
 |---|---|---|
 | 400 `FAILED_PRECONDITION`, reason `ACCOUNT_NOT_LINKED` | 3 | The account has not been set up in the Google Health phone app |
 | 403 with reason `MISSING_OAUTH_SCOPE`, `DISALLOWED_OAUTH_SCOPES` or `ACCESS_TOKEN_SCOPE_INSUFFICIENT` | 3 at sign-in; a `forbidden` skip in an export | The category was not granted |
+| 403 `DATA_ACCESS_DENIED` or `RESOURCE_PERMISSION_DENIED` | a `forbidden` skip of that type, its reason saying a sign-in will not change it; the rest is read | This account's data of that type cannot be read |
+| other 403 (`API_PRIVATE_PREVIEW_ACCESS_DENIED`, an API not enabled) | 3 | The account or project cannot use the API |
 | 401 | 3, after one renewal and retry | Token refused |
 | 404 | 4 | |
 | 429, 503, 504 | retried up to 4 times, honouring `Retry-After` (at most 60 s) | 300 requests per user per minute |
@@ -42,8 +44,8 @@ arrive as strings.
 
 | Read | Request | Used for |
 |---|---|---|
-| reconcile | `GET …:reconcile?filter=…&pageSize=…` | sleep and the daily types: merges sources into one point per day or session |
-| list | `GET …?filter=…` | weight, body fat, exercise, ECG, IRN, intraday samples |
+| reconcile | `GET …:reconcile?filter=…&pageSize=…` | sleep, the daily types, weight, body fat, exercise: merges sources (a watch and the phone app) into one point per day, reading or session |
+| list | `GET …?filter=…` | ECG, IRN (no reconcile), intraday samples |
 | dailyRollUp | `POST …:dailyRollUp` with `{range: {start, end}, windowSizeDays: 1}` (civil date-times, unpadded numbers) | steps, distance, floors, active energy, heart rate, active minutes, Active Zone Minutes |
 
 Filters accept only `>=`, `<` and `AND`:
@@ -68,14 +70,34 @@ the rest. googlehealth cuts the range into chunks of that size. A day with
 no data has no value in the roll-up and gives no Observation; a worn day
 with zero steps gives a zero.
 
+Reconciled points carry `dataPointName` and no `dataSource`. Google
+documents names as absent for some types; a point without one gets an id
+from its data type and when it happened.
+
 ## Export ranges and quotas
 
-The default range starts 3 days before the last complete export (Google
-re-scores recent nights and late syncs), or 365 days back the first time.
-One year of daily data is about 19 types times a few requests: under 100
-requests. `--intraday` adds one request per day for heart rate and steps
-each, about 730 for a year, and stays under the per-minute limit by its
-retries.
+The default range starts 3 days before the profile's `last_export_until`
+(Google re-scores recent nights and late syncs), or 365 days back the first
+time. An `--until` before it, with no `--since`, reads the year up to that
+`--until`.
+
+`last_export_until` moves to a complete run's end only when no day is left
+unread:
+
+- every type was read, or Google refuses it to this account (a type Google
+  failed to serve, after 4 tries on 429 or 5xx, a refused range or the page
+  cap, keeps it where it was, and the next default export reads the range
+  again);
+- the run starts no later than the day after it (a `--since` after a gap
+  leaves it, and says so on stderr);
+- with none set, the run covers the first export's year (or `--all`); a
+  narrower one leaves it unset.
+
+It is cleared, so the next default export reads the last year again
+(`--all` for everything older), when a sign-in grants a category the profile
+did not have, and when a type Google refused at an earlier export
+and has not served since (`ProfileSettings.denied`) is served. A sign-in to
+another Google account clears that list too.
 
 ## Terms
 

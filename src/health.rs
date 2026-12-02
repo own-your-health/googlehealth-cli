@@ -25,6 +25,11 @@ pub const ACCOUNT_NOT_LINKED: Reason = Reason::Provider("account_not_linked");
 /// Google's reason when the sign-in lacks the data type's scope.
 pub const MISSING_SCOPE: Reason = Reason::Provider("missing_oauth_scope");
 
+/// Google's reason when this account's data of one type cannot be read
+/// (`DATA_ACCESS_DENIED`, `RESOURCE_PERMISSION_DENIED`): that type is
+/// skipped, the rest is read.
+pub const DATA_DENIED: Reason = Reason::Provider("data_access_denied");
+
 /// How many times one request is tried on a 429, 503 or 504.
 const ATTEMPTS: u32 = 4;
 
@@ -371,6 +376,9 @@ pub fn google_error(resp: &HttpResponse, profile: &ProfileName) -> CliError {
         (401, _) => CliError::Auth(text)
             .because(Reason::CredentialRefused)
             .with_remedy(login_remedy(profile)),
+        (403, "DATA_ACCESS_DENIED" | "RESOURCE_PERMISSION_DENIED") => {
+            CliError::Auth(text).because(DATA_DENIED)
+        }
         (403, _) => CliError::Auth(text).because(Reason::Forbidden),
         (404, _) => CliError::NotFound(text),
         (400, _) => CliError::Upstream(text).because(Reason::BadRequest),
