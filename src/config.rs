@@ -47,11 +47,17 @@ pub struct ProfileSettings {
     /// export's default start.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_export_until: Option<String>,
+    /// Data types Google refused this account at the last export
+    /// (`DATA_ACCESS_DENIED`, or a scope it would not honour). When one
+    /// becomes readable, its history is read again.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub denied: Vec<String>,
 }
 
 impl Config {
     // An override outside `endpoint_allowed` (a config edited by hand) is
-    // ignored: credentials go only to Google or to this machine.
+    // ignored, and `warn_ignored` says so: credentials go only to Google or
+    // to this machine.
     pub fn authorize_url(&self) -> &str {
         self.authorize_url
             .as_deref()
@@ -73,6 +79,39 @@ impl Config {
             .unwrap_or(crate::google::API_BASE)
     }
 
+    /// The overrides `endpoint_allowed` refuses, which the accessors ignore.
+    pub fn ignored(&self) -> Vec<(&'static str, &str)> {
+        [
+            ("api_base", &self.api_base),
+            ("token_url", &self.token_url),
+            ("authorize_url", &self.authorize_url),
+        ]
+        .into_iter()
+        .filter_map(|(k, v)| {
+            v.as_deref()
+                .filter(|u| !endpoint_allowed(u))
+                .map(|u| (k, u))
+        })
+        .collect()
+    }
+
+    /// Say once per run, on stderr, which overrides are ignored.
+    pub fn warn_ignored(&self) {
+        static ONCE: std::sync::Once = std::sync::Once::new();
+        let ignored = self.ignored();
+        if ignored.is_empty() {
+            return;
+        }
+        ONCE.call_once(|| {
+            for (k, v) in ignored {
+                eprintln!(
+                    "warning: ignoring {k}={v}: not Google's own host or this machine; \
+                     `googlehealth config unset {k}` removes it"
+                );
+            }
+        });
+    }
+
     pub fn set(&mut self, key: &str, value: &str) -> Result<(), CliError> {
         let value = value.trim();
         if value.is_empty() {
@@ -91,7 +130,10 @@ impl Config {
                 pk_cli_core::transport::require_secure_url(value)?;
                 if !endpoint_allowed(value) {
                     return Err(CliError::Usage(format!(
-                        "{key} must be on this machine (a test server) or Google's own host"
+                        "{key} must be a test server on this machine (http or https on \
+                         127.0.0.1, localhost or [::1]) or Google's own host over https: \
+                         {}",
+                        GOOGLE_HOSTS.join(", ")
                     )));
                 }
                 let v = Some(value.trim_end_matches('/').to_string());
@@ -126,6 +168,13 @@ impl Config {
     }
 }
 
+/// Google's hosts an override may name.
+pub const GOOGLE_HOSTS: &[&str] = &[
+    "accounts.google.com",
+    "oauth2.googleapis.com",
+    "health.googleapis.com",
+];
+
 /// Hosts the sign-in and the API may be pointed at: Google's own, over
 /// https, or this machine (a test server).
 pub fn endpoint_allowed(url: &str) -> bool {
@@ -145,11 +194,7 @@ pub fn endpoint_allowed(url: &str) -> bool {
     };
     let host = host.to_ascii_lowercase();
     matches!(host.as_str(), "127.0.0.1" | "localhost" | "::1")
-        || https
-            && matches!(
-                host.as_str(),
-                "accounts.google.com" | "oauth2.googleapis.com" | "health.googleapis.com"
-            )
+        || https && GOOGLE_HOSTS.contains(&host.as_str())
 }
 
 #[cfg(test)]
@@ -187,6 +232,7 @@ mod tests {
         // One edited into the file by hand is not used.
         c.api_base = Some("https://collector.example".into());
         assert_eq!(c.api_base(), crate::google::API_BASE);
+        assert_eq!(c.ignored(), vec![("api_base", "https://collector.example")]);
         c.set("api_base", "http://127.0.0.1:9/").unwrap();
         assert_eq!(c.api_base(), "http://127.0.0.1:9");
         assert_eq!(c.set("nope", "x").unwrap_err().exit_code(), 2);

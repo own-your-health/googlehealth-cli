@@ -341,6 +341,9 @@ pub struct Outcome {
     /// Types Google refuses this account (not granted, access denied) are
     /// not here: reading again would not change that.
     pub unread: Vec<String>,
+    /// Types Google refused this account: a scope it would not honour, or
+    /// `DATA_ACCESS_DENIED`. Each is a `forbidden` skip.
+    pub denied: Vec<String>,
 }
 
 /// Read every kind over `range` and write its Observations. A sign-in
@@ -358,6 +361,7 @@ pub fn run<W: Write>(
 ) -> Result<Outcome, CliError> {
     let mut counts = Vec::new();
     let mut unread = Vec::new();
+    let mut denied = Vec::new();
     let kinds = KINDS
         .iter()
         .chain(if intraday { INTRADAY } else { &[] }.iter());
@@ -386,10 +390,18 @@ pub fn run<W: Write>(
                 if e.reason() == Some(crate::health::MISSING_SCOPE)
                     || e.reason() == Some(crate::health::DATA_DENIED) =>
             {
+                denied.push(kind.data_type.to_string());
+                let why = if e.reason() == Some(crate::health::DATA_DENIED) {
+                    "Google refuses this account's data of this type; signing in again does \
+                     not change it"
+                } else {
+                    "Google refuses the sign-in's permission for this type; sign in again and \
+                     allow it"
+                };
                 writer.skip(Skip::search(
                     format!("Observation?data-type={}", kind.data_type),
                     skip::FORBIDDEN,
-                    e.message().to_string(),
+                    format!("{why}: {}", e.message()),
                 ));
                 continue;
             }
@@ -431,7 +443,11 @@ pub fn run<W: Write>(
         }
         counts.push(c);
     }
-    Ok(Outcome { counts, unread })
+    Ok(Outcome {
+        counts,
+        unread,
+        denied,
+    })
 }
 
 fn read(source: &dyn Source, kind: &Kind, range: &Range) -> Result<Vec<Value>, CliError> {

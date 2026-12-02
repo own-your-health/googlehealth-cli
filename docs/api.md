@@ -29,7 +29,7 @@ troubleshooting) and the v4 discovery document, read 2026-12-02.
 |---|---|---|
 | 400 `FAILED_PRECONDITION`, reason `ACCOUNT_NOT_LINKED` | 3 | The account has not been set up in the Google Health phone app |
 | 403 with reason `MISSING_OAUTH_SCOPE`, `DISALLOWED_OAUTH_SCOPES` or `ACCESS_TOKEN_SCOPE_INSUFFICIENT` | 3 at sign-in; a `forbidden` skip in an export | The category was not granted |
-| 403 `DATA_ACCESS_DENIED` or `RESOURCE_PERMISSION_DENIED` | a `forbidden` skip of that type; the rest is read | This account's data of that type cannot be read |
+| 403 `DATA_ACCESS_DENIED` or `RESOURCE_PERMISSION_DENIED` | a `forbidden` skip of that type, its reason saying a sign-in will not change it; the rest is read | This account's data of that type cannot be read |
 | other 403 (`API_PRIVATE_PREVIEW_ACCESS_DENIED`, an API not enabled) | 3 | The account or project cannot use the API |
 | 401 | 3, after one renewal and retry | Token refused |
 | 404 | 4 | |
@@ -81,17 +81,22 @@ The default range starts 3 days before the profile's `last_export_until`
 time. An `--until` before it, with no `--since`, reads the year up to that
 `--until`.
 
-`last_export_until` moves to a run's end only when the stream is complete,
-every type was read (a type Google refuses this account does not count),
-and the run starts no later than the day after it, so no day is left
-unread between runs. A type skipped because Google failed (429 or 5xx after
-4 tries, a refused range, the page cap) keeps it where it was, and the next
-default export reads the range again. A sign-in that grants a category the
-profile did not have clears it, so that category's history is read.
-One year of daily data is about 19 types times a few requests: under 100
-requests. `--intraday` adds one request per day for heart rate and steps
-each, about 730 for a year, and stays under the per-minute limit by its
-retries.
+`last_export_until` moves to a complete run's end only when no day is left
+unread:
+
+- every type was read, or Google refuses it to this account (a type Google
+  failed to serve, after 4 tries on 429 or 5xx, a refused range or the page
+  cap, keeps it where it was, and the next default export reads the range
+  again);
+- the run starts no later than the day after it (a `--since` after a gap
+  leaves it, and says so on stderr);
+- with none set, the run covers the first export's year (or `--all`); a
+  narrower one leaves it unset.
+
+It is cleared, so the next default export reads the last year again
+(`--all` for everything older), when a sign-in grants a category the profile
+did not have, and when a type Google refused at the last export
+(`ProfileSettings.denied`) is served.
 
 ## Terms
 

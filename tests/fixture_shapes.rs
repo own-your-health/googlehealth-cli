@@ -251,12 +251,15 @@ fn partial_points_keep_what_they_have() {
     assert_eq!(o["component"][0]["valueQuantity"]["value"], 34.25);
 
     // A stage without a type is left out; the night is kept.
-    let mut s = points("sleep_reconcile.json")[0].clone();
+    let whole = points("sleep_reconcile.json")[0].clone();
+    let mut s = whole.clone();
     s["sleep"]["summary"]["stagesSummary"][0]
         .as_object_mut()
         .unwrap()
         .remove("type");
-    assert!(fhir::sleep(&s, &CTX).is_some());
+    let n = |o: &Value| o["component"].as_array().unwrap().len();
+    let kept = fhir::sleep(&s, &CTX).unwrap();
+    assert_eq!(n(&kept), n(&fhir::sleep(&whole, &CTX).unwrap()) - 1);
 
     // Points without a name get ids from when they happened.
     let mut a = points("weight_list.json")[0].clone();

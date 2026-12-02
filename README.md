@@ -88,8 +88,11 @@ Observation carries a `wearable-daily`, `wearable-session` or
 `wearable-sample` tag, its data type and its civil date as extensions.
 Free-text notes are never exported.
 
-A category whose scope was not granted is listed in the trailer's
-`skipped` and not read. [docs/api.md](docs/api.md) has the API's behaviour
+A type that was not read is listed in the trailer's `skipped`: a category
+whose scope was not granted, or data Google refuses this account, is
+`forbidden` (its reason says which; only the first is cured by signing in
+again); one Google failed to serve is `upstream`, and the next default
+export reads that range again. [docs/api.md](docs/api.md) has the API's behaviour
 and limits.
 
 ## Commands

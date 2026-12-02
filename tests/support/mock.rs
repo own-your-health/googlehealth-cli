@@ -67,6 +67,12 @@ impl Mock {
             .insert(path_part.into(), status);
     }
 
+    pub fn clear_failures(&self) {
+        let mut s = self.state.lock().unwrap();
+        s.fail_always.clear();
+        s.fail_once.clear();
+    }
+
     pub fn fail_always(&self, path_part: &str, status: u16, body: &str) {
         self.state
             .lock()

@@ -171,22 +171,62 @@ fn export_cmd(ctx: &Ctx, a: &ExportArgs) -> Result<(), CliError> {
     match result {
         Ok(outcome) => {
             let last = settings.last_export_until.as_deref();
-            if advances(trailer.complete, &outcome, last, &r) {
-                let until = fmt_iso(r.until);
-                ctx.update_profile(&p, |s| {
-                    let keep = s
-                        .last_export_until
-                        .as_deref()
-                        .is_some_and(|l| l > until.as_str());
-                    if !keep {
-                        s.last_export_until = Some(until.clone());
+            // A type Google refused at the last export that it served now:
+            // its history is owed, so the next default export starts over.
+            let now_readable: Vec<&String> = settings
+                .denied
+                .iter()
+                .filter(|t| !outcome.denied.contains(t) && !outcome.unread.contains(t))
+                .collect();
+            let watermark = if !trailer.complete {
+                Watermark::Keep
+            } else if !now_readable.is_empty() {
+                Watermark::Clear
+            } else {
+                advances(&outcome, last, &r)
+            };
+            ctx.update_profile(&p, |s| {
+                s.denied = outcome.denied.clone();
+                match watermark {
+                    Watermark::Move => {
+                        let until = fmt_iso(r.until);
+                        if s.last_export_until
+                            .as_deref()
+                            .is_none_or(|l| l < until.as_str())
+                        {
+                            s.last_export_until = Some(until);
+                        }
                     }
-                })?;
-            } else if !quiet && !outcome.unread.is_empty() {
-                eprintln!(
-                    "not read: {}; the next export reads this range again",
-                    outcome.unread.join(", ")
-                );
+                    Watermark::Clear => s.last_export_until = None,
+                    _ => {}
+                }
+            })?;
+            if !quiet {
+                match watermark {
+                    Watermark::Unread => eprintln!(
+                        "not read: {}; the next export reads this range again",
+                        outcome.unread.join(", ")
+                    ),
+                    Watermark::Gap => eprintln!(
+                        "the last export's end ({}) is unchanged: this range starts after the \
+                         day after it, so the next export reads from there",
+                        last.unwrap_or_default()
+                    ),
+                    Watermark::Partial => eprintln!(
+                        "no earlier complete export, and this range is shorter than a year: \
+                         the next default export reads the last year"
+                    ),
+                    Watermark::Clear => eprintln!(
+                        "Google now serves {}: the next default export reads the last year \
+                         again (`--all` for everything)",
+                        now_readable
+                            .iter()
+                            .map(|t| t.as_str())
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    ),
+                    _ => {}
+                }
             }
             if !quiet {
                 for c in &outcome.counts {
@@ -245,16 +285,38 @@ fn export_cmd(ctx: &Ctx, a: &ExportArgs) -> Result<(), CliError> {
     }
 }
 
-/// Whether a run moves the profile's `last_export_until` to its end: the
-/// stream is complete, every type was read (or Google refuses it to this
-/// account), and the range starts no later than the day after the last
-/// export's end, so no day between them is left unread.
-pub fn advances(complete: bool, outcome: &export::Outcome, last: Option<&str>, r: &Range) -> bool {
-    let joined = match last.and_then(|l| parse_iso(l).ok()) {
-        Some(l) => days(r.since) <= days(l) + 1,
-        None => true,
-    };
-    complete && outcome.unread.is_empty() && joined
+/// What a complete run does to the profile's `last_export_until`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Watermark {
+    /// Move it to the run's end.
+    Move,
+    /// Clear it: history is owed (a type Google now serves).
+    Clear,
+    /// Leave it: the stream is incomplete.
+    Keep,
+    /// Leave it: a type was not read.
+    Unread,
+    /// Leave it: the range starts after the day after it.
+    Gap,
+    /// Leave it unset: no earlier export, and the range is shorter than
+    /// the first export's year.
+    Partial,
+}
+
+/// Whether a complete run moves `last_export_until` to its end: every
+/// type was read (or Google refuses it to this account), and no day is
+/// left unread before the range: it starts no later than the day after the
+/// last export's end, or, with none, covers the first export's year.
+pub fn advances(outcome: &export::Outcome, last: Option<&str>, r: &Range) -> Watermark {
+    if !outcome.unread.is_empty() {
+        return Watermark::Unread;
+    }
+    match last.and_then(|l| parse_iso(l).ok()) {
+        Some(l) if days(r.since) > days(l) + 1 => Watermark::Gap,
+        Some(_) => Watermark::Move,
+        None if days(r.since) > days(r.until) - (FIRST_DAYS - 1) => Watermark::Partial,
+        None => Watermark::Move,
+    }
 }
 
 fn rfc3339_now() -> String {
@@ -327,13 +389,16 @@ mod tests {
             ..Default::default()
         };
         let june = r((2026, 6, 7), TODAY);
-        assert!(advances(true, &ok, Some("2026-06-10"), &june));
-        assert!(advances(true, &ok, None, &june));
-        assert!(!advances(false, &ok, Some("2026-06-10"), &june));
-        assert!(!advances(true, &gap, Some("2026-06-10"), &june));
+        let year = r((2025, 6, 16), TODAY);
+        assert_eq!(advances(&ok, Some("2026-06-10"), &june), Watermark::Move);
+        assert_eq!(advances(&gap, Some("2026-06-10"), &june), Watermark::Unread);
         // A range after a gap since the last export leaves it where it is.
-        assert!(advances(true, &ok, Some("2026-06-06"), &june));
-        assert!(!advances(true, &ok, Some("2026-06-05"), &june));
+        assert_eq!(advances(&ok, Some("2026-06-06"), &june), Watermark::Move);
+        assert_eq!(advances(&ok, Some("2026-06-05"), &june), Watermark::Gap);
+        // With none, only a run over the first export's year sets it.
+        assert_eq!(advances(&ok, None, &june), Watermark::Partial);
+        assert_eq!(advances(&ok, None, &year), Watermark::Move);
+        assert_eq!(advances(&ok, None, &r(ALL_SINCE, TODAY)), Watermark::Move);
     }
 
     #[test]

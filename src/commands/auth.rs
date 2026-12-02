@@ -150,8 +150,8 @@ fn login(ctx: &Ctx, a: &LoginArgs) -> Result<(), CliError> {
     }
     let label = a.label.clone().or(before.label.clone());
     let changed_account = before.health_user_id.as_deref() != Some(user.as_str());
-    // A category granted now that was not before has no history in past
-    // exports: the next default export starts over to read it.
+    // A category granted now that was not before is missing from past
+    // exports: the next default export reads the last year again.
     let newly_granted = granted.iter().any(|g| !before.scopes.contains(g));
     ctx.update_profile(&p, |s| {
         s.health_user_id = Some(user.clone());

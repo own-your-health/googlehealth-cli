@@ -124,6 +124,15 @@ fn export(c: &Ctx, out: &Path) {
     .unwrap();
 }
 
+/// A last export that ended the day before the tests' range, so a whole
+/// run moves it.
+fn joined(c: &Ctx) {
+    c.update_profile(&adult1(), |s| {
+        s.last_export_until = Some("2026-02-28".into())
+    })
+    .unwrap();
+}
+
 fn lines(out: &Path) -> Vec<Value> {
     std::fs::read_to_string(out.join("records.ndjson"))
         .unwrap()
@@ -163,6 +172,7 @@ fn sign_in_then_export_a_range() {
         assert!(token_req.body.contains(part), "{part}");
     }
 
+    joined(&c);
     // One transient 429 on a roll-up is retried.
     mock.fail_once(":dailyRollUp", 429);
     let out = dir.path().join("out");
@@ -355,6 +365,7 @@ fn a_type_google_keeps_failing_is_read_again_next_time() {
         503,
         r#"{"error":{"code":503,"status":"UNAVAILABLE","message":"try later"}}"#,
     );
+    joined(&c);
     let out = dir.path().join("out");
     std::fs::create_dir_all(&out).unwrap();
     export(&c, &out);
@@ -368,7 +379,10 @@ fn a_type_google_keeps_failing_is_read_again_next_time() {
         .filter(|h| h.path.contains("dataTypes/heart-rate/"))
         .count();
     assert_eq!(tries, 4);
-    assert!(c.settings(&adult1()).unwrap().last_export_until.is_none());
+    assert_eq!(
+        c.settings(&adult1()).unwrap().last_export_until.as_deref(),
+        Some("2026-02-28")
+    );
 }
 
 #[test]
@@ -383,6 +397,7 @@ fn data_google_refuses_this_account_is_a_skip_not_a_stop() {
         403,
         r#"{"error":{"code":403,"status":"PERMISSION_DENIED","message":"Data can't be accessed.","details":[{"@type":"type.googleapis.com/google.rpc.ErrorInfo","reason":"DATA_ACCESS_DENIED","domain":"health.googleapis.com"}]}}"#,
     );
+    joined(&c);
     let out = dir.path().join("out");
     std::fs::create_dir_all(&out).unwrap();
     export(&c, &out);
@@ -390,10 +405,79 @@ fn data_google_refuses_this_account_is_a_skip_not_a_stop() {
     assert_eq!(trailer["complete"], true);
     assert_eq!(trailer["counts"]["Observation"], 21);
     assert_eq!(trailer["skipped"][0]["code"], "forbidden");
-    assert_eq!(
-        c.settings(&adult1()).unwrap().last_export_until.as_deref(),
-        Some("2026-03-03")
+    assert!(
+        trailer["skipped"][0]["reason"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("refuses this account's data"),
+        "{trailer}"
     );
+    let s = c.settings(&adult1()).unwrap();
+    assert_eq!(s.last_export_until.as_deref(), Some("2026-03-03"));
+    assert_eq!(s.denied, vec!["irregular-rhythm-notification".to_string()]);
+
+    // Once Google serves it, its history is owed: the next default export
+    // starts over.
+    mock.clear_failures();
+    export(&c, &out);
+    let s = c.settings(&adult1()).unwrap();
+    assert!(s.last_export_until.is_none());
+    assert!(s.denied.is_empty());
+}
+
+#[test]
+fn reconciled_types_are_read_with_reconcile() {
+    let mock = Mock::start();
+    let dir = tempfile::tempdir().unwrap();
+    let v = Arc::new(MemoryVault::default());
+    let c = ctx(dir.path(), &mock, v.clone());
+    login(&c).unwrap();
+    let out = dir.path().join("out");
+    std::fs::create_dir_all(&out).unwrap();
+    export(&c, &out);
+    let hits = mock.hits();
+    for t in ["sleep", "weight", "body-fat", "exercise", "daily-vo2-max"] {
+        let path = format!("/v4/users/me/dataTypes/{t}/dataPoints:reconcile");
+        assert!(hits.iter().any(|h| h.path == path), "{t}");
+        let list = format!("/v4/users/me/dataTypes/{t}/dataPoints");
+        assert!(!hits.iter().any(|h| h.path == list), "{t} listed");
+    }
+    // A narrow first export leaves the year owed.
+    assert!(c.settings(&adult1()).unwrap().last_export_until.is_none());
+}
+
+#[test]
+fn a_sign_in_lost_mid_export_is_the_one_error_and_no_file() {
+    let mock = Mock::start();
+    let dir = tempfile::tempdir().unwrap();
+    let v = Arc::new(MemoryVault::default());
+    let c = ctx(dir.path(), &mock, v.clone());
+    login(&c).unwrap();
+    mock.fail_always(
+        "dataTypes/weight",
+        401,
+        r#"{"error":{"code":401,"status":"UNAUTHENTICATED","message":"no"}}"#,
+    );
+    let out = dir.path().join("out");
+    std::fs::create_dir_all(&out).unwrap();
+    let e = commands::records::run(
+        &c,
+        &RecordsCmd::Export(ExportArgs {
+            patient: None,
+            org: None,
+            since: Some("2026-03-01".into()),
+            until: Some("2026-03-03".into()),
+            all: false,
+            intraday: false,
+            ndjson: false,
+            output: Some(out.clone()),
+        }),
+    )
+    // With -o the error comes back for main to print as stdout's one
+    // document, rather than ending the process here.
+    .unwrap_err();
+    assert_eq!(e.exit_code(), 3);
+    assert!(!out.join("records.ndjson").exists());
 }
 
 #[test]
