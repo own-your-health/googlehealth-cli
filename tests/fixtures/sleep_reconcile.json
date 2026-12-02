@@ -1,0 +1,105 @@
+{
+  "dataPoints": [
+    {
+      "dataPointName": "users/0000example0001/dataTypes/sleep/dataPoints/sleep0002",
+      "sleep": {
+        "interval": {
+          "startTime": "2026-03-03T04:10:00Z",
+          "startUtcOffset": "-18000s",
+          "endTime": "2026-03-03T11:40:00Z",
+          "endUtcOffset": "-18000s"
+        },
+        "type": "STAGES",
+        "stages": [
+          {
+            "startTime": "2026-03-03T04:10:00Z",
+            "startUtcOffset": "-18000s",
+            "endTime": "2026-03-03T04:20:00Z",
+            "endUtcOffset": "-18000s",
+            "type": "AWAKE"
+          },
+          {
+            "startTime": "2026-03-03T04:20:00Z",
+            "startUtcOffset": "-18000s",
+            "endTime": "2026-03-03T05:30:00Z",
+            "endUtcOffset": "-18000s",
+            "type": "LIGHT"
+          }
+        ],
+        "metadata": {
+          "stagesStatus": "SUCCEEDED",
+          "processed": true,
+          "mainSleep": true,
+          "nap": false
+        },
+        "summary": {
+          "minutesInSleepPeriod": "450",
+          "minutesAfterWakeUp": "0",
+          "minutesToFallAsleep": "10",
+          "minutesAsleep": "400",
+          "minutesAwake": "50",
+          "stagesSummary": [
+            {
+              "type": "AWAKE",
+              "minutes": "50",
+              "count": "10"
+            },
+            {
+              "type": "LIGHT",
+              "minutes": "200",
+              "count": "20"
+            },
+            {
+              "type": "DEEP",
+              "minutes": "100",
+              "count": "8"
+            },
+            {
+              "type": "REM",
+              "minutes": "100",
+              "count": "5"
+            }
+          ]
+        },
+        "createTime": "2026-03-03T12:00:00Z",
+        "updateTime": "2026-03-03T12:05:00Z"
+      }
+    },
+    {
+      "dataPointName": "users/0000example0001/dataTypes/sleep/dataPoints/sleep0001",
+      "sleep": {
+        "interval": {
+          "startTime": "2026-03-01T19:00:00Z",
+          "startUtcOffset": "-18000s",
+          "endTime": "2026-03-01T19:45:00Z",
+          "endUtcOffset": "-18000s"
+        },
+        "type": "CLASSIC",
+        "metadata": {
+          "processed": true,
+          "mainSleep": false,
+          "nap": true
+        },
+        "summary": {
+          "minutesInSleepPeriod": "45",
+          "minutesAsleep": "40",
+          "minutesAwake": "5",
+          "minutesToFallAsleep": "0",
+          "minutesAfterWakeUp": "0",
+          "stagesSummary": [
+            {
+              "type": "ASLEEP",
+              "minutes": "40",
+              "count": "1"
+            },
+            {
+              "type": "RESTLESS",
+              "minutes": "5",
+              "count": "2"
+            }
+          ]
+        }
+      }
+    }
+  ]
+}

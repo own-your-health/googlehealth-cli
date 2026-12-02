@@ -1,0 +1,92 @@
+# The Google Health API, as googlehealth uses it
+
+Read this before changing sign-in or export, and change it in the same
+commit. Sources: developers.google.com/health (reference, guides,
+troubleshooting) and the v4 discovery document, read 2026-12-02.
+
+## Sign-in
+
+| Step | Endpoint |
+|---|---|
+| Authorize | `https://accounts.google.com/o/oauth2/v2/auth`, with `access_type=offline`, `prompt=consent`, PKCE S256, a loopback redirect on `127.0.0.1` and any port |
+| Token | `https://oauth2.googleapis.com/token`; the secret goes in the body (`client_secret_post`) |
+| Revoke | `https://oauth2.googleapis.com/revoke` |
+
+- `prompt=consent` makes Google send a refresh token on every sign-in.
+- A renewal answer carries no new refresh token; the one held is kept.
+- The granted scopes come back in the token answer's `scope`. A category
+  left unchecked on the consent page is absent there; googlehealth stores
+  what was granted and skips the rest without asking.
+- `invalid_grant` on renewal means the grant is gone: revoked, unused for
+  six months, or (project in Testing) older than seven days. Exit 3, sign in
+  again.
+- After the code exchange, `GET v4/users/me/identity` gives
+  `healthUserId`, which names the vault entry and the export's patient.
+
+## Errors
+
+| Answer | Exit | Meaning |
+|---|---|---|
+| 400 `FAILED_PRECONDITION`, reason `ACCOUNT_NOT_LINKED` | 3 | The account has not been set up in the Google Health phone app |
+| 403 with reason `MISSING_OAUTH_SCOPE`, `DISALLOWED_OAUTH_SCOPES` or `ACCESS_TOKEN_SCOPE_INSUFFICIENT` | 3 at sign-in; a `forbidden` skip in an export | The category was not granted |
+| 401 | 3, after one renewal and retry | Token refused |
+| 404 | 4 | |
+| 429, 503, 504 | retried up to 4 times, honouring `Retry-After` (at most 60 s) | 300 requests per user per minute |
+| other 400 | 5 | A filter or range Google refused |
+
+## Reading data
+
+Base `https://health.googleapis.com/v4/users/me/dataTypes/{type}/dataPoints`.
+Type names are kebab-case in paths and snake_case in filters. int64 values
+arrive as strings.
+
+| Read | Request | Used for |
+|---|---|---|
+| reconcile | `GET …:reconcile?filter=…&pageSize=…` | sleep and the daily types: merges sources into one point per day or session |
+| list | `GET …?filter=…` | weight, body fat, exercise, ECG, IRN, intraday samples |
+| dailyRollUp | `POST …:dailyRollUp` with `{range: {start, end}, windowSizeDays: 1}` (civil date-times, unpadded numbers) | steps, distance, floors, active energy, heart rate, active minutes, Active Zone Minutes |
+
+Filters accept only `>=`, `<` and `AND`:
+
+| Type | Filter field |
+|---|---|
+| sleep | `sleep.interval.civil_end_time` (a night belongs to the day it ends) |
+| daily types | `<type>.date` |
+| weight, body fat, samples | `<type>.sample_time.civil_time` |
+| exercise | `exercise.interval.civil_start_time` |
+| electrocardiogram | `electrocardiogram.interval.start_time >=` only, no upper bound |
+| irregular-rhythm-notification | undocumented; a 400 falls back to an unfiltered list |
+
+Observations whose civil date falls outside the asked range are dropped,
+which bounds the ECG and IRN reads.
+
+Page sizes: default 1440, at most 10000, and 25 for sleep and exercise.
+Paging stops after 2000 pages.
+
+Roll-up ranges: at most 14 days for heart-rate and active-minutes, 90 for
+the rest. googlehealth cuts the range into chunks of that size. A day with
+no data has no value in the roll-up and gives no Observation; a worn day
+with zero steps gives a zero.
+
+## Export ranges and quotas
+
+The default range starts 3 days before the last complete export (Google
+re-scores recent nights and late syncs), or 365 days back the first time.
+One year of daily data is about 19 types times a few requests: under 100
+requests. `--intraday` adds one request per day for heart rate and steps
+each, about 730 for a year, and stays under the per-minute limit by its
+retries.
+
+## Terms
+
+Google's API terms apply to every install: limited use of the data, no
+advertising, selling or credit decisions, no use as a medical device, no
+HIPAA use without Google's approval, tokens stored encrypted, and data
+deleted when the person asks. googlehealth stores data at the granularity
+Google returns, and only in the export file the person names.
+
+## Sign-in evidence
+
+Not yet confirmed against a real account. The first sign-in records here
+the date, the route (Desktop client, loopback, PKCE), the scopes granted
+(count) and the identity read's status, with no identifier.

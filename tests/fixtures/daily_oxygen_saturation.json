@@ -1,0 +1,18 @@
+{
+  "dataPoints": [
+    {
+      "dataPointName": "users/0000example0001/dataTypes/daily-oxygen-saturation/dataPoints/daily-oxygen-saturation0000",
+      "dailyOxygenSaturation": {
+        "date": {
+          "year": 2026,
+          "month": 3,
+          "day": 2
+        },
+        "averagePercentage": 96.0,
+        "lowerBoundPercentage": 94.0,
+        "upperBoundPercentage": 98.0,
+        "standardDeviationPercentage": 1.0
+      }
+    }
+  ]
+}

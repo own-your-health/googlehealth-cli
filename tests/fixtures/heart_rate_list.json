@@ -1,0 +1,26 @@
+{
+  "dataPoints": [
+    {
+      "name": "users/0000example0001/dataTypes/heart-rate/dataPoints/hr0001",
+      "dataSource": {
+        "recordingMethod": "PASSIVELY_MEASURED",
+        "device": {
+          "manufacturer": "",
+          "displayName": "Example Band 1",
+          "formFactor": "FITNESS_BAND"
+        },
+        "platform": "FITBIT"
+      },
+      "heartRate": {
+        "sampleTime": {
+          "physicalTime": "2026-03-02T12:00:00Z",
+          "utcOffset": "-18000s"
+        },
+        "beatsPerMinute": "72",
+        "metadata": {
+          "motionContext": "SEDENTARY"
+        }
+      }
+    }
+  ]
+}

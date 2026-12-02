@@ -1,0 +1,283 @@
+//! `googlehealth records export`: the signed-in account's wearable data
+//! over a date range as `records-stream/v1`, on stdout (`--ndjson`) or in
+//! `<DIR>/records.ndjson` (`-o`).
+
+use std::io::Write;
+
+use pk_cli_core::dates::{fmt_iso, parse_iso, today_local, Civil};
+use pk_cli_core::{output, CliError};
+use pk_med_records::{RecordsExport, RecordsWriter, EXPORT_FILE};
+
+use super::{transport, Ctx, BIN};
+use crate::cli::{ExportArgs, RecordsCmd};
+use crate::export::{self, add_days, days, Range};
+use crate::fhir::Context;
+
+/// The first day `--all` reads: before the first Fitbit.
+pub const ALL_SINCE: Civil = (2008, 1, 1);
+
+/// Days the default start reaches back before the last export's end:
+/// Google revises recent days (a night re-scored, a late sync).
+pub const OVERLAP_DAYS: i64 = 3;
+
+/// The first export's default reach.
+pub const FIRST_DAYS: i64 = 365;
+
+pub fn run(ctx: &Ctx, cmd: &RecordsCmd) -> Result<(), CliError> {
+    let RecordsCmd::Export(a) = cmd;
+    export_cmd(ctx, a)
+}
+
+/// `YYYY-MM-DD`, a day the month has.
+fn date(flag: &str, text: &str) -> Result<Civil, CliError> {
+    let c = parse_iso(text)?;
+    if add_days(c, 0) != c {
+        return Err(CliError::Usage(format!("{flag} {text}: no such day")));
+    }
+    Ok(c)
+}
+
+/// The range from the flags and the profile's last export, checked before
+/// anything is read.
+pub fn range(a: &ExportArgs, last: Option<&str>, today: Civil) -> Result<Range, CliError> {
+    let until = match &a.until {
+        Some(u) => date("--until", u)?,
+        None => today,
+    };
+    if days(until) > days(today) + 1 {
+        return Err(CliError::Usage(format!(
+            "--until {} is in the future",
+            fmt_iso(until)
+        )));
+    }
+    let since = if a.all {
+        ALL_SINCE
+    } else if let Some(s) = &a.since {
+        date("--since", s)?
+    } else if let Some(l) = last.and_then(|l| parse_iso(l).ok()) {
+        add_days(l, -OVERLAP_DAYS)
+    } else {
+        add_days(until, -(FIRST_DAYS - 1))
+    };
+    let since = if days(since) > days(until) && a.since.is_none() {
+        until
+    } else {
+        since
+    };
+    if days(since) > days(until) {
+        return Err(CliError::Usage(format!(
+            "--since {} is after --until {}",
+            fmt_iso(since),
+            fmt_iso(until)
+        )));
+    }
+    Ok(Range { since, until })
+}
+
+fn export_cmd(ctx: &Ctx, a: &ExportArgs) -> Result<(), CliError> {
+    if !a.ndjson && a.output.is_none() {
+        return Err(CliError::Usage(format!(
+            "say where the records go: --ndjson for stdout or -o <DIR>; `medrec import --from \
+             {BIN} --from-profile <NAME>` runs this export itself"
+        )));
+    }
+    if let Some(org) = &a.org {
+        let o = org.trim().to_ascii_lowercase();
+        if o != "google-health" && o != "fitbit" {
+            return Err(CliError::Usage(format!(
+                "--org {org}: googlehealth reads one organization, `google-health`"
+            )));
+        }
+    }
+    let p = ctx.profile_name()?;
+    let settings = ctx.settings(&p)?;
+    let r = range(a, settings.last_export_until.as_deref(), today_local())?;
+    let user = ctx.signed_in_user(&p, a.patient.as_deref())?;
+    let file = a
+        .output
+        .as_deref()
+        .map(pk_med_records::create_export_file)
+        .transpose()?;
+    let t = transport()?;
+    let session = ctx.session(&t, &p, &user)?;
+    let pulled_at = pk_cli_core::dates::fmt_rfc3339(crate::health::now() as i64);
+    let head = export::header(
+        super::patients::context(&user, settings.label.clone()),
+        Some(r.since),
+        &pulled_at,
+    );
+    let fctx = Context {
+        patient: &user,
+        pulled_at: &pulled_at,
+    };
+    let verbose = ctx.common.verbose;
+    let quiet = ctx.common.quiet;
+    let progress = move |t: &str| {
+        if verbose && !quiet {
+            eprintln!("reading {t}");
+        }
+    };
+    ctx.note(format!(
+        "exporting {} to {} for profile {p}",
+        fmt_iso(r.since),
+        fmt_iso(r.until)
+    ));
+    let (finished, result, path) = match file {
+        None => {
+            let stdout = std::io::stdout();
+            let mut w = RecordsWriter::start(std::io::BufWriter::new(stdout.lock()), &head)?;
+            let result = export::run(
+                &session,
+                &mut w,
+                &fctx,
+                &r,
+                &settings.scopes,
+                a.intraday,
+                &progress,
+            );
+            let finished = w.finish(rfc3339_now(), result.as_ref().err())?;
+            (finished, result, None)
+        }
+        Some(mut file) => {
+            let mut out = std::io::BufWriter::new(file.file());
+            let mut w = RecordsWriter::start(&mut out, &head)?;
+            let result = export::run(
+                &session,
+                &mut w,
+                &fctx,
+                &r,
+                &settings.scopes,
+                a.intraday,
+                &progress,
+            );
+            let finished = w.finish(rfc3339_now(), result.as_ref().err())?;
+            out.flush()
+                .map_err(|e| CliError::Other(format!("writing the export: {e}")))?;
+            drop(out);
+            let path = file.commit(&finished)?;
+            (finished, result, Some(path))
+        }
+    };
+    let trailer = &finished.trailer;
+    match result {
+        Ok(counts) => {
+            if trailer.complete {
+                let until = fmt_iso(r.until);
+                ctx.update_profile(&p, |s| {
+                    let keep = s
+                        .last_export_until
+                        .as_deref()
+                        .is_some_and(|l| l > until.as_str());
+                    if !keep {
+                        s.last_export_until = Some(until.clone());
+                    }
+                })?;
+            }
+            if !quiet {
+                for c in &counts {
+                    if c.points > 0 || verbose {
+                        eprintln!(
+                            "  {:<36} {:>6} points  {:>6} observations",
+                            c.data_type, c.points, c.observations
+                        );
+                    }
+                }
+            }
+            match path {
+                None => ctx.note(format!(
+                    "exported {} observations ({} skipped)",
+                    trailer.total(),
+                    trailer.skipped.len()
+                )),
+                Some(path) => {
+                    let payload = RecordsExport::new(path.display().to_string(), &finished);
+                    if ctx.json() {
+                        output::json(&super::to_json(&payload)?);
+                    } else {
+                        println!(
+                            "wrote {} observations to {} ({} skipped)",
+                            trailer.total(),
+                            path.display(),
+                            trailer.skipped.len()
+                        );
+                    }
+                }
+            }
+            Ok(())
+        }
+        Err(e) => {
+            // The stream is the one document; the error goes to stderr.
+            eprintln!("error: {e}");
+            if let Some(r) = e.remedy() {
+                eprintln!("remedy: {r}");
+            }
+            if let Some(path) = path {
+                let complete = path.with_file_name(EXPORT_FILE);
+                if complete != path && complete.is_file() {
+                    eprintln!(
+                        "the last complete export, {}, is unchanged",
+                        complete.display()
+                    );
+                }
+            }
+            std::process::exit(e.exit_code());
+        }
+    }
+}
+
+fn rfc3339_now() -> String {
+    pk_cli_core::dates::fmt_rfc3339(crate::health::now() as i64)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn args(since: Option<&str>, until: Option<&str>, all: bool) -> ExportArgs {
+        ExportArgs {
+            patient: None,
+            org: None,
+            since: since.map(str::to_string),
+            until: until.map(str::to_string),
+            all,
+            intraday: false,
+            ndjson: true,
+            output: None,
+        }
+    }
+
+    const TODAY: Civil = (2026, 6, 15);
+
+    #[test]
+    fn the_first_export_reads_a_year_and_later_ones_overlap() {
+        let r = range(&args(None, None, false), None, TODAY).unwrap();
+        assert_eq!((r.since, r.until), ((2025, 6, 16), TODAY));
+        let r = range(&args(None, None, false), Some("2026-06-10"), TODAY).unwrap();
+        assert_eq!(r.since, (2026, 6, 7));
+        let r = range(&args(None, None, true), Some("2026-06-10"), TODAY).unwrap();
+        assert_eq!(r.since, ALL_SINCE);
+    }
+
+    #[test]
+    fn bad_ranges_are_usage_errors() {
+        for (s, u) in [
+            (Some("2026-06-10"), Some("2026-06-01")),
+            (Some("2026-13-01"), None),
+            (Some("2026-02-30"), None),
+            (None, Some("2027-01-01")),
+        ] {
+            assert_eq!(
+                range(&args(s, u, false), None, TODAY)
+                    .unwrap_err()
+                    .exit_code(),
+                2
+            );
+        }
+    }
+
+    #[test]
+    fn an_export_already_up_to_date_reads_today() {
+        let r = range(&args(None, None, false), Some("2026-06-20"), TODAY).unwrap();
+        assert_eq!(r.since, TODAY);
+    }
+}

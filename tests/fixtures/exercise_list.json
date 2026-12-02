@@ -1,0 +1,36 @@
+{
+  "dataPoints": [
+    {
+      "name": "users/0000example0001/dataTypes/exercise/dataPoints/exercise0001",
+      "dataSource": {
+        "recordingMethod": "PASSIVELY_MEASURED",
+        "device": {
+          "manufacturer": "",
+          "displayName": "Example Band 1",
+          "formFactor": "FITNESS_BAND"
+        },
+        "platform": "FITBIT"
+      },
+      "exercise": {
+        "interval": {
+          "startTime": "2026-03-02T22:00:00Z",
+          "startUtcOffset": "-18000s",
+          "endTime": "2026-03-02T22:40:00Z",
+          "endUtcOffset": "-18000s"
+        },
+        "exerciseType": "WALKING",
+        "displayName": "Walking",
+        "notes": "invented note",
+        "activeDuration": "2100s",
+        "createTime": "2026-03-02T22:41:00Z",
+        "updateTime": "2026-03-02T22:42:00Z",
+        "metricsSummary": {
+          "caloriesKcal": 150.0,
+          "distanceMillimeters": 3000000,
+          "steps": "4000",
+          "averageHeartRateBeatsPerMinute": "100"
+        }
+      }
+    }
+  ]
+}

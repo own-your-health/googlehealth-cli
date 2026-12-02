@@ -1,0 +1,15 @@
+{
+  "dataPoints": [
+    {
+      "dataPointName": "users/0000example0001/dataTypes/daily-respiratory-rate/dataPoints/daily-respiratory-rate0000",
+      "dailyRespiratoryRate": {
+        "date": {
+          "year": 2026,
+          "month": 3,
+          "day": 2
+        },
+        "breathsPerMinute": 15.5
+      }
+    }
+  ]
+}

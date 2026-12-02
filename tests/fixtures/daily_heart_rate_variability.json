@@ -1,0 +1,18 @@
+{
+  "dataPoints": [
+    {
+      "dataPointName": "users/0000example0001/dataTypes/daily-heart-rate-variability/dataPoints/daily-heart-rate-variability0000",
+      "dailyHeartRateVariability": {
+        "date": {
+          "year": 2026,
+          "month": 3,
+          "day": 2
+        },
+        "averageHeartRateVariabilityMilliseconds": 40.5,
+        "deepSleepRootMeanSquareOfSuccessiveDifferencesMilliseconds": 44.0,
+        "nonRemHeartRateBeatsPerMinute": "55",
+        "entropy": 2.5
+      }
+    }
+  ]
+}

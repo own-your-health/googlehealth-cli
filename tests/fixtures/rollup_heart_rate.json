@@ -1,0 +1,31 @@
+{
+  "rollupDataPoints": [
+    {
+      "civilStartTime": {
+        "date": {
+          "year": 2026,
+          "month": 3,
+          "day": 2
+        },
+        "time": {}
+      },
+      "civilEndTime": {
+        "date": {
+          "year": 2026,
+          "month": 3,
+          "day": 2
+        },
+        "time": {
+          "hours": 23,
+          "minutes": 59,
+          "seconds": 59
+        }
+      },
+      "heartRate": {
+        "beatsPerMinuteMin": 50.0,
+        "beatsPerMinuteAvg": 70.0,
+        "beatsPerMinuteMax": 150.0
+      }
+    }
+  ]
+}

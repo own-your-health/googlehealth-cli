@@ -1,0 +1,44 @@
+[package]
+name = "googlehealth-cli"
+description = "Export your own wearable data (Fitbit and other devices) from the Google Health API as daily FHIR Observations. Unofficial; not affiliated with Google or Fitbit."
+version = "0.1.0"
+edition = "2021"
+# pk-cli-auth's refresh lock (File::lock) needs 1.89.
+rust-version = "1.89"
+license = "AGPL-3.0-only"
+repository = "https://github.com/own-your-health/googlehealth-cli"
+authors = ["piekstra"]
+keywords = ["fitbit", "google-health", "wearables", "fhir", "health-records"]
+categories = ["command-line-utilities"]
+publish = false
+
+[lib]
+name = "googlehealth"
+path = "src/lib.rs"
+
+[[bin]]
+name = "googlehealth"
+path = "src/main.rs"
+
+[dependencies]
+pk-cli-core = { git = "https://github.com/piekstra/cli-common", tag = "v0.40.0", features = ["reqwest"] }
+pk-cli-secrets = { git = "https://github.com/piekstra/cli-common", tag = "v0.40.0" }
+pk-cli-config = { git = "https://github.com/piekstra/cli-common", tag = "v0.40.0" }
+pk-cli-selfupdate = { git = "https://github.com/piekstra/cli-common", tag = "v0.40.0" }
+pk-cli-auth = { git = "https://github.com/piekstra/cli-common", tag = "v0.40.0" }
+pk-cli-http = { git = "https://github.com/piekstra/cli-common", tag = "v0.40.0" }
+pk-med-records = { git = "https://github.com/own-your-health/medical-common", tag = "v0.6.14" }
+clap = { version = "4", features = ["derive", "env"] }
+clap_complete = "4"
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+
+[dev-dependencies]
+assert_cmd = "2"
+predicates = "3"
+tempfile = "3"
+
+[profile.release]
+strip = true
+lto = true
+opt-level = "z"

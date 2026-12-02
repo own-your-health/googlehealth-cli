@@ -1,0 +1,25 @@
+{
+  "dataPoints": [
+    {
+      "name": "users/0000example0001/dataTypes/steps/dataPoints/steps0001",
+      "dataSource": {
+        "recordingMethod": "PASSIVELY_MEASURED",
+        "device": {
+          "manufacturer": "",
+          "displayName": "Example Band 1",
+          "formFactor": "FITNESS_BAND"
+        },
+        "platform": "FITBIT"
+      },
+      "steps": {
+        "interval": {
+          "startTime": "2026-03-02T12:00:00Z",
+          "startUtcOffset": "-18000s",
+          "endTime": "2026-03-02T12:01:00Z",
+          "endUtcOffset": "-18000s"
+        },
+        "count": "40"
+      }
+    }
+  ]
+}

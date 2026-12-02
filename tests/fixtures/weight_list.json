@@ -1,0 +1,19 @@
+{
+  "dataPoints": [
+    {
+      "name": "users/0000example0001/dataTypes/weight/dataPoints/weight0001",
+      "dataSource": {
+        "recordingMethod": "MANUAL",
+        "platform": "FITBIT"
+      },
+      "weight": {
+        "sampleTime": {
+          "physicalTime": "2026-03-02T12:00:00Z",
+          "utcOffset": "-18000s"
+        },
+        "weightGrams": 70000.0,
+        "notes": "invented note"
+      }
+    }
+  ]
+}
