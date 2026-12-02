@@ -171,36 +171,36 @@ fn export_cmd(ctx: &Ctx, a: &ExportArgs) -> Result<(), CliError> {
     match result {
         Ok(outcome) => {
             let last = settings.last_export_until.as_deref();
-            // A type Google refused at the last export that it served now:
-            // its history is owed, so the next default export starts over.
-            let now_readable: Vec<&String> = settings
-                .denied
-                .iter()
-                .filter(|t| !outcome.denied.contains(t) && !outcome.unread.contains(t))
-                .collect();
+            // A type Google refused before that this run read: its history
+            // is owed, so the next default export starts over.
+            let now_served = outcome.now_served(&settings.denied);
             let watermark = if !trailer.complete {
                 Watermark::Keep
-            } else if !now_readable.is_empty() {
+            } else if !now_served.is_empty() {
                 Watermark::Clear
             } else {
                 advances(&outcome, last, &r)
             };
-            ctx.update_profile(&p, |s| {
-                s.denied = outcome.denied.clone();
-                match watermark {
-                    Watermark::Move => {
-                        let until = fmt_iso(r.until);
-                        if s.last_export_until
-                            .as_deref()
-                            .is_none_or(|l| l < until.as_str())
-                        {
-                            s.last_export_until = Some(until);
+            // An incomplete stream changes nothing in the profile.
+            if watermark != Watermark::Keep {
+                let denied = outcome.denied_after(&settings.denied);
+                ctx.update_profile(&p, |s| {
+                    s.denied = denied.clone();
+                    match watermark {
+                        Watermark::Move => {
+                            let until = fmt_iso(r.until);
+                            if s.last_export_until
+                                .as_deref()
+                                .is_none_or(|l| l < until.as_str())
+                            {
+                                s.last_export_until = Some(until);
+                            }
                         }
+                        Watermark::Clear => s.last_export_until = None,
+                        _ => {}
                     }
-                    Watermark::Clear => s.last_export_until = None,
-                    _ => {}
-                }
-            })?;
+                })?;
+            }
             if !quiet {
                 match watermark {
                     Watermark::Unread => eprintln!(
@@ -219,11 +219,7 @@ fn export_cmd(ctx: &Ctx, a: &ExportArgs) -> Result<(), CliError> {
                     Watermark::Clear => eprintln!(
                         "Google now serves {}: the next default export reads the last year \
                          again (`--all` for everything)",
-                        now_readable
-                            .iter()
-                            .map(|t| t.as_str())
-                            .collect::<Vec<_>>()
-                            .join(", ")
+                        now_served.join(", ")
                     ),
                     _ => {}
                 }

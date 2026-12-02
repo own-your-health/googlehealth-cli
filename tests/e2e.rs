@@ -504,3 +504,44 @@ fn a_new_category_at_sign_in_reads_history_again() {
         Some("2026-03-03")
     );
 }
+
+#[test]
+fn a_range_after_a_gap_leaves_the_last_export_where_it_was() {
+    let mock = Mock::start();
+    let dir = tempfile::tempdir().unwrap();
+    let v = Arc::new(MemoryVault::default());
+    let c = ctx(dir.path(), &mock, v.clone());
+    login(&c).unwrap();
+    c.update_profile(&adult1(), |s| {
+        s.last_export_until = Some("2026-02-20".into())
+    })
+    .unwrap();
+    let out = dir.path().join("out");
+    std::fs::create_dir_all(&out).unwrap();
+    export(&c, &out);
+    assert_eq!(lines(&out).last().unwrap()["complete"], true);
+    assert_eq!(
+        c.settings(&adult1()).unwrap().last_export_until.as_deref(),
+        Some("2026-02-20")
+    );
+}
+
+#[test]
+fn an_intraday_denial_is_not_cleared_by_a_plain_export() {
+    let mock = Mock::start();
+    let dir = tempfile::tempdir().unwrap();
+    let v = Arc::new(MemoryVault::default());
+    let c = ctx(dir.path(), &mock, v.clone());
+    login(&c).unwrap();
+    joined(&c);
+    c.update_profile(&adult1(), |s| {
+        s.denied = vec!["heart-rate (intraday)".into()]
+    })
+    .unwrap();
+    let out = dir.path().join("out");
+    std::fs::create_dir_all(&out).unwrap();
+    export(&c, &out);
+    let s = c.settings(&adult1()).unwrap();
+    assert_eq!(s.last_export_until.as_deref(), Some("2026-03-03"));
+    assert_eq!(s.denied, vec!["heart-rate (intraday)".to_string()]);
+}

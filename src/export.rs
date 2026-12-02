@@ -344,6 +344,32 @@ pub struct Outcome {
     /// Types Google refused this account: a scope it would not honour, or
     /// `DATA_ACCESS_DENIED`. Each is a `forbidden` skip.
     pub denied: Vec<String>,
+    /// Types this run read. Every list here names a type by its label
+    /// (`heart-rate (intraday)` for an intraday read).
+    pub served: Vec<String>,
+}
+
+impl Outcome {
+    /// A profile's denied types after this run: the earlier ones this run
+    /// did not read (not attempted, or failed), and the ones it was refused.
+    pub fn denied_after(&self, before: &[String]) -> Vec<String> {
+        let mut out: Vec<String> = before
+            .iter()
+            .filter(|t| !self.served.contains(t) && !self.denied.contains(t))
+            .cloned()
+            .collect();
+        out.extend(self.denied.iter().cloned());
+        out
+    }
+
+    /// The types refused before that this run read.
+    pub fn now_served<'a>(&self, before: &'a [String]) -> Vec<&'a str> {
+        before
+            .iter()
+            .filter(|t| self.served.contains(t))
+            .map(String::as_str)
+            .collect()
+    }
 }
 
 /// Read every kind over `range` and write its Observations. A sign-in
@@ -362,6 +388,7 @@ pub fn run<W: Write>(
     let mut counts = Vec::new();
     let mut unread = Vec::new();
     let mut denied = Vec::new();
+    let mut served = Vec::new();
     let kinds = KINDS
         .iter()
         .chain(if intraday { INTRADAY } else { &[] }.iter());
@@ -390,7 +417,7 @@ pub fn run<W: Write>(
                 if e.reason() == Some(crate::health::MISSING_SCOPE)
                     || e.reason() == Some(crate::health::DATA_DENIED) =>
             {
-                denied.push(kind.data_type.to_string());
+                denied.push(label.clone());
                 let why = if e.reason() == Some(crate::health::DATA_DENIED) {
                     "Google refuses this account's data of this type; signing in again does \
                      not change it"
@@ -420,6 +447,7 @@ pub fn run<W: Write>(
                 continue;
             }
         };
+        served.push(label.clone());
         let mut c = TypeCount {
             data_type: label,
             points: points.len(),
@@ -447,6 +475,7 @@ pub fn run<W: Write>(
         counts,
         unread,
         denied,
+        served,
     })
 }
 
@@ -535,6 +564,28 @@ pub fn organization() -> pk_med_records::Organization {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn denied_types_are_remembered_until_one_is_read() {
+        let v = |xs: &[&str]| xs.iter().map(|x| x.to_string()).collect::<Vec<_>>();
+        let before = v(&["irregular-rhythm-notification", "heart-rate (intraday)"]);
+        // A plain export reads the daily heart-rate, not the intraday one,
+        // and Google fails the IRN read: both stay owed.
+        let o = Outcome {
+            served: v(&["heart-rate", "sleep"]),
+            unread: v(&["irregular-rhythm-notification"]),
+            ..Default::default()
+        };
+        assert!(o.now_served(&before).is_empty());
+        assert_eq!(o.denied_after(&before), before);
+        // Then Google serves the IRN.
+        let o = Outcome {
+            served: v(&["irregular-rhythm-notification"]),
+            ..Default::default()
+        };
+        assert_eq!(o.now_served(&before), ["irregular-rhythm-notification"]);
+        assert_eq!(o.denied_after(&before), v(&["heart-rate (intraday)"]));
+    }
 
     #[test]
     fn day_arithmetic_crosses_months_and_leap_days() {
