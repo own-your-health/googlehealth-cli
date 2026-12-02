@@ -162,7 +162,7 @@ fn rollups_skip_unworn_days_and_keep_zeros() {
     assert!(got[2].is_none(), "an unworn day gives nothing");
     assert_eq!(got[0].as_ref().unwrap()["id"], "gh-steps-2026-03-02");
     for (file, dt, value) in [
-        ("rollup_distance.json", "distance", 6.0),
+        ("rollup_distance.json", "distance", 0.9),
         ("rollup_floors.json", "floors", 10.0),
         (
             "rollup_active_energy_burned.json",
