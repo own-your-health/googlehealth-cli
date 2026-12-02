@@ -59,10 +59,12 @@ pub fn range(a: &ExportArgs, last: Option<&str>, today: Civil) -> Result<Range, 
     } else {
         add_days(until, -(FIRST_DAYS - 1))
     };
-    let since = if days(since) > days(until) && a.since.is_none() {
-        until
-    } else {
-        since
+    // A derived start after the end: an `--until` before the last export
+    // reads that end's year; an export already up to date reads today.
+    let since = match (a.since.is_none(), a.until.is_some()) {
+        (true, true) if days(since) > days(until) => add_days(until, -(FIRST_DAYS - 1)),
+        (true, false) if days(since) > days(until) => until,
+        _ => since,
     };
     if days(since) > days(until) {
         return Err(CliError::Usage(format!(
@@ -135,7 +137,14 @@ fn export_cmd(ctx: &Ctx, a: &ExportArgs) -> Result<(), CliError> {
                 a.intraday,
                 &progress,
             );
-            let finished = w.finish(rfc3339_now(), result.as_ref().err())?;
+            let finished = match w.finish(rfc3339_now(), result.as_ref().err()) {
+                Ok(f) => f,
+                // stdout already holds the stream: the error goes to stderr.
+                Err(e) => {
+                    eprintln!("error: {e}");
+                    std::process::exit(e.exit_code());
+                }
+            };
             (finished, result, None)
         }
         Some(mut file) => {
@@ -160,8 +169,9 @@ fn export_cmd(ctx: &Ctx, a: &ExportArgs) -> Result<(), CliError> {
     };
     let trailer = &finished.trailer;
     match result {
-        Ok(counts) => {
-            if trailer.complete {
+        Ok(outcome) => {
+            let last = settings.last_export_until.as_deref();
+            if advances(trailer.complete, &outcome, last, &r) {
                 let until = fmt_iso(r.until);
                 ctx.update_profile(&p, |s| {
                     let keep = s
@@ -172,9 +182,14 @@ fn export_cmd(ctx: &Ctx, a: &ExportArgs) -> Result<(), CliError> {
                         s.last_export_until = Some(until.clone());
                     }
                 })?;
+            } else if !quiet && !outcome.unread.is_empty() {
+                eprintln!(
+                    "not read: {}; the next export reads this range again",
+                    outcome.unread.join(", ")
+                );
             }
             if !quiet {
-                for c in &counts {
+                for c in &outcome.counts {
                     if c.points > 0 || verbose {
                         eprintln!(
                             "  {:<36} {:>6} points  {:>6} observations",
@@ -205,24 +220,41 @@ fn export_cmd(ctx: &Ctx, a: &ExportArgs) -> Result<(), CliError> {
             }
             Ok(())
         }
-        Err(e) => {
-            // The stream is the one document; the error goes to stderr.
-            eprintln!("error: {e}");
-            if let Some(r) = e.remedy() {
-                eprintln!("remedy: {r}");
+        Err(e) => match path {
+            // stdout holds the stream, which ends in its incomplete
+            // trailer: the error goes to stderr alone.
+            None => {
+                eprintln!("error: {e}");
+                if let Some(r) = e.remedy() {
+                    eprintln!("remedy: {r}");
+                }
+                std::process::exit(e.exit_code());
             }
-            if let Some(path) = path {
+            // stdout is free: the error is its one document.
+            Some(path) => {
                 let complete = path.with_file_name(EXPORT_FILE);
-                if complete != path && complete.is_file() {
+                if !quiet && complete != path && complete.is_file() {
                     eprintln!(
                         "the last complete export, {}, is unchanged",
                         complete.display()
                     );
                 }
+                Err(e)
             }
-            std::process::exit(e.exit_code());
-        }
+        },
     }
+}
+
+/// Whether a run moves the profile's `last_export_until` to its end: the
+/// stream is complete, every type was read (or Google refuses it to this
+/// account), and the range starts no later than the day after the last
+/// export's end, so no day between them is left unread.
+pub fn advances(complete: bool, outcome: &export::Outcome, last: Option<&str>, r: &Range) -> bool {
+    let joined = match last.and_then(|l| parse_iso(l).ok()) {
+        Some(l) => days(r.since) <= days(l) + 1,
+        None => true,
+    };
+    complete && outcome.unread.is_empty() && joined
 }
 
 fn rfc3339_now() -> String {
@@ -273,6 +305,35 @@ mod tests {
                 2
             );
         }
+    }
+
+    #[test]
+    fn an_until_before_the_last_export_reads_its_year() {
+        let r = range(
+            &args(None, Some("2026-05-31"), false),
+            Some("2026-06-10"),
+            TODAY,
+        )
+        .unwrap();
+        assert_eq!((r.since, r.until), ((2025, 6, 1), (2026, 5, 31)));
+    }
+
+    #[test]
+    fn only_a_whole_joined_run_moves_the_watermark() {
+        let r = |s, u| Range { since: s, until: u };
+        let ok = export::Outcome::default();
+        let gap = export::Outcome {
+            unread: vec!["heart-rate".into()],
+            ..Default::default()
+        };
+        let june = r((2026, 6, 7), TODAY);
+        assert!(advances(true, &ok, Some("2026-06-10"), &june));
+        assert!(advances(true, &ok, None, &june));
+        assert!(!advances(false, &ok, Some("2026-06-10"), &june));
+        assert!(!advances(true, &gap, Some("2026-06-10"), &june));
+        // A range after a gap since the last export leaves it where it is.
+        assert!(advances(true, &ok, Some("2026-06-06"), &june));
+        assert!(!advances(true, &ok, Some("2026-06-05"), &june));
     }
 
     #[test]

@@ -342,3 +342,81 @@ fn logout_removes_the_sign_in() {
     assert_eq!(v.len(), 1);
     assert!(c.settings(&adult1()).unwrap().health_user_id.is_none());
 }
+
+#[test]
+fn a_type_google_keeps_failing_is_read_again_next_time() {
+    let mock = Mock::start();
+    let dir = tempfile::tempdir().unwrap();
+    let v = Arc::new(MemoryVault::default());
+    let c = ctx(dir.path(), &mock, v.clone());
+    login(&c).unwrap();
+    mock.fail_always(
+        "dataTypes/heart-rate/",
+        503,
+        r#"{"error":{"code":503,"status":"UNAVAILABLE","message":"try later"}}"#,
+    );
+    let out = dir.path().join("out");
+    std::fs::create_dir_all(&out).unwrap();
+    export(&c, &out);
+    let trailer = lines(&out).last().unwrap().clone();
+    assert_eq!(trailer["complete"], true);
+    assert_eq!(trailer["skipped"][0]["code"], "upstream");
+    // Four tries, then the type is skipped and the rest read.
+    let tries = mock
+        .hits()
+        .iter()
+        .filter(|h| h.path.contains("dataTypes/heart-rate/"))
+        .count();
+    assert_eq!(tries, 4);
+    assert!(c.settings(&adult1()).unwrap().last_export_until.is_none());
+}
+
+#[test]
+fn data_google_refuses_this_account_is_a_skip_not_a_stop() {
+    let mock = Mock::start();
+    let dir = tempfile::tempdir().unwrap();
+    let v = Arc::new(MemoryVault::default());
+    let c = ctx(dir.path(), &mock, v.clone());
+    login(&c).unwrap();
+    mock.fail_always(
+        "dataTypes/irregular-rhythm-notification",
+        403,
+        r#"{"error":{"code":403,"status":"PERMISSION_DENIED","message":"Data can't be accessed.","details":[{"@type":"type.googleapis.com/google.rpc.ErrorInfo","reason":"DATA_ACCESS_DENIED","domain":"health.googleapis.com"}]}}"#,
+    );
+    let out = dir.path().join("out");
+    std::fs::create_dir_all(&out).unwrap();
+    export(&c, &out);
+    let trailer = lines(&out).last().unwrap().clone();
+    assert_eq!(trailer["complete"], true);
+    assert_eq!(trailer["counts"]["Observation"], 21);
+    assert_eq!(trailer["skipped"][0]["code"], "forbidden");
+    assert_eq!(
+        c.settings(&adult1()).unwrap().last_export_until.as_deref(),
+        Some("2026-03-03")
+    );
+}
+
+#[test]
+fn a_new_category_at_sign_in_reads_history_again() {
+    let mock = Mock::start();
+    let dir = tempfile::tempdir().unwrap();
+    let v = Arc::new(MemoryVault::default());
+    let c = ctx(dir.path(), &mock, v.clone());
+    login(&c).unwrap();
+    c.update_profile(&adult1(), |s| {
+        s.scopes = vec!["sleep.readonly".into()];
+        s.last_export_until = Some("2026-03-03".into());
+    })
+    .unwrap();
+    login(&c).unwrap();
+    assert!(c.settings(&adult1()).unwrap().last_export_until.is_none());
+    c.update_profile(&adult1(), |s| {
+        s.last_export_until = Some("2026-03-03".into())
+    })
+    .unwrap();
+    login(&c).unwrap();
+    assert_eq!(
+        c.settings(&adult1()).unwrap().last_export_until.as_deref(),
+        Some("2026-03-03")
+    );
+}

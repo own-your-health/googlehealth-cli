@@ -181,7 +181,8 @@ fn route(state: &Arc<Mutex<State>>, hit: &Hit) -> (u16, String) {
     let name = match op {
         ":dailyRollUp" => format!("rollup_{snake}.json"),
         ":reconcile" if dt == "sleep" => "sleep_reconcile.json".into(),
-        ":reconcile" => format!("{snake}.json"),
+        ":reconcile" if fixture(&format!("{snake}.json")).is_some() => format!("{snake}.json"),
+        ":reconcile" => format!("{snake}_list.json"),
         _ => format!("{snake}_list.json"),
     };
     match fixture(&name) {

@@ -237,3 +237,36 @@ fn the_token_and_identity_fixtures_have_what_sign_in_reads() {
     );
     assert!(fixture("identity.json")["healthUserId"].is_string());
 }
+
+#[test]
+fn partial_points_keep_what_they_have() {
+    // A skin temperature before Google has a baseline.
+    let mut p = points("daily_sleep_temperature_derivations.json")[0].clone();
+    p["dailySleepTemperatureDerivations"]
+        .as_object_mut()
+        .unwrap()
+        .remove("baselineTemperatureCelsius");
+    let o = fhir::daily_point("daily-sleep-temperature-derivations", &p, &CTX).unwrap();
+    assert!(o.get("valueQuantity").is_none());
+    assert_eq!(o["component"][0]["valueQuantity"]["value"], 34.25);
+
+    // A stage without a type is left out; the night is kept.
+    let mut s = points("sleep_reconcile.json")[0].clone();
+    s["sleep"]["summary"]["stagesSummary"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("type");
+    assert!(fhir::sleep(&s, &CTX).is_some());
+
+    // Points without a name get ids from when they happened.
+    let mut a = points("weight_list.json")[0].clone();
+    a.as_object_mut().unwrap().remove("name");
+    let mut b = a.clone();
+    b["weight"]["sampleTime"]["physicalTime"] = "2026-03-02T13:00:00Z".into();
+    let (a, b) = (
+        fhir::weight(&a, &CTX).unwrap(),
+        fhir::weight(&b, &CTX).unwrap(),
+    );
+    assert_ne!(a["id"], b["id"]);
+    common(&a, fhir::DAILY);
+}

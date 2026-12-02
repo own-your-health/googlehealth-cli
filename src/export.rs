@@ -331,9 +331,22 @@ pub struct TypeCount {
     pub observations: usize,
 }
 
-/// Read every kind over `range` and write its Observations. Returns the
-/// per-type counts. A sign-in error stops the run and is returned; any
-/// other error of one type becomes that type's skip.
+/// What one run read.
+#[derive(Debug, Default)]
+pub struct Outcome {
+    pub counts: Vec<TypeCount>,
+    /// Types the run could not read for a reason that may pass (Google
+    /// failing, a range it refused): their days in the range are not all
+    /// in the stream, so the next default export must read them again.
+    /// Types Google refuses this account (not granted, access denied) are
+    /// not here: reading again would not change that.
+    pub unread: Vec<String>,
+}
+
+/// Read every kind over `range` and write its Observations. A sign-in
+/// error stops the run and is returned; Google refusing one type (a scope,
+/// access to that data) is a `forbidden` skip, and any other error of one
+/// type is that type's skip and listed in `Outcome::unread`.
 pub fn run<W: Write>(
     source: &dyn Source,
     writer: &mut RecordsWriter<W>,
@@ -342,8 +355,9 @@ pub fn run<W: Write>(
     granted: &[String],
     intraday: bool,
     progress: &dyn Fn(&str),
-) -> Result<Vec<TypeCount>, CliError> {
+) -> Result<Outcome, CliError> {
     let mut counts = Vec::new();
+    let mut unread = Vec::new();
     let kinds = KINDS
         .iter()
         .chain(if intraday { INTRADAY } else { &[] }.iter());
@@ -368,7 +382,10 @@ pub fn run<W: Write>(
         progress(&label);
         let points = match read(source, kind, range) {
             Ok(p) => p,
-            Err(e) if e.reason() == Some(crate::health::MISSING_SCOPE) => {
+            Err(e)
+                if e.reason() == Some(crate::health::MISSING_SCOPE)
+                    || e.reason() == Some(crate::health::DATA_DENIED) =>
+            {
                 writer.skip(Skip::search(
                     format!("Observation?data-type={}", kind.data_type),
                     skip::FORBIDDEN,
@@ -378,6 +395,7 @@ pub fn run<W: Write>(
             }
             Err(e) if e.exit_code() == 3 => return Err(e),
             Err(e) => {
+                unread.push(label.clone());
                 writer.skip(Skip::search(
                     format!("Observation?data-type={}", kind.data_type),
                     if e.exit_code() == 4 {
@@ -413,7 +431,7 @@ pub fn run<W: Write>(
         }
         counts.push(c);
     }
-    Ok(counts)
+    Ok(Outcome { counts, unread })
 }
 
 fn read(source: &dyn Source, kind: &Kind, range: &Range) -> Result<Vec<Value>, CliError> {
@@ -453,15 +471,11 @@ fn read(source: &dyn Source, kind: &Kind, range: &Range) -> Result<Vec<Value>, C
             }
             Ok(out)
         }
-        Read::Daily | Read::Sleep => source.points(
+        // Reconciled: one point where several sources (a watch and the
+        // phone app) recorded the same night, reading or workout.
+        Read::Daily | Read::Sleep | Read::Sample | Read::Session => source.points(
             kind.data_type,
             true,
-            filter(kind, range).as_deref(),
-            page_size(kind),
-        ),
-        Read::Sample | Read::Session => source.points(
-            kind.data_type,
-            false,
             filter(kind, range).as_deref(),
             page_size(kind),
         ),

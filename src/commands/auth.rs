@@ -150,11 +150,14 @@ fn login(ctx: &Ctx, a: &LoginArgs) -> Result<(), CliError> {
     }
     let label = a.label.clone().or(before.label.clone());
     let changed_account = before.health_user_id.as_deref() != Some(user.as_str());
+    // A category granted now that was not before has no history in past
+    // exports: the next default export starts over to read it.
+    let newly_granted = granted.iter().any(|g| !before.scopes.contains(g));
     ctx.update_profile(&p, |s| {
         s.health_user_id = Some(user.clone());
         s.label = label.clone();
         s.scopes = granted.clone();
-        if changed_account {
+        if changed_account || newly_granted {
             s.last_export_until = None;
         }
     })?;

@@ -23,8 +23,10 @@ on this repository. Please do not open a public issue.
   only), so one Google account's cookies never sign in another.
 - **The sign-in redirect** ends at `127.0.0.1`, and its `state` and PKCE
   S256 verifier are checked.
-- **Tokens go only to Google's endpoints**, over https; a configured
-  endpoint must be https or this machine.
+- **Tokens go only to Google's endpoints**, over https. The endpoint
+  overrides (`api_base`, `token_url`, `authorize_url`, for tests) accept only
+  Google's own hosts or this machine, and one edited into the config by hand
+  outside those is ignored.
 - **Exports** are written under a temporary name owner-only and renamed
   into place only when the stream is complete.
 - **The repository** carries no personal data. `tests/no_personal_data.rs`

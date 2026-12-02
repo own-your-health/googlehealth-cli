@@ -9,7 +9,7 @@ use pk_cli_config::profile::Profiles;
 use pk_cli_core::CliError;
 use serde::{Deserialize, Serialize};
 
-pub const KEYS: &str = "client_id, api_base, token_url";
+pub const KEYS: &str = "client_id, api_base, token_url, authorize_url";
 
 #[derive(Debug, Default, Clone, Serialize, Deserialize)]
 pub struct Config {
@@ -50,20 +50,27 @@ pub struct ProfileSettings {
 }
 
 impl Config {
+    // An override outside `endpoint_allowed` (a config edited by hand) is
+    // ignored: credentials go only to Google or to this machine.
     pub fn authorize_url(&self) -> &str {
         self.authorize_url
             .as_deref()
+            .filter(|u| endpoint_allowed(u))
             .unwrap_or(crate::google::AUTHORIZE_URL)
     }
 
     pub fn token_url(&self) -> &str {
         self.token_url
             .as_deref()
+            .filter(|u| endpoint_allowed(u))
             .unwrap_or(crate::google::TOKEN_URL)
     }
 
     pub fn api_base(&self) -> &str {
-        self.api_base.as_deref().unwrap_or(crate::google::API_BASE)
+        self.api_base
+            .as_deref()
+            .filter(|u| endpoint_allowed(u))
+            .unwrap_or(crate::google::API_BASE)
     }
 
     pub fn set(&mut self, key: &str, value: &str) -> Result<(), CliError> {
@@ -82,6 +89,11 @@ impl Config {
             }
             "api_base" | "token_url" | "authorize_url" => {
                 pk_cli_core::transport::require_secure_url(value)?;
+                if !endpoint_allowed(value) {
+                    return Err(CliError::Usage(format!(
+                        "{key} must be on this machine (a test server) or Google's own host"
+                    )));
+                }
                 let v = Some(value.trim_end_matches('/').to_string());
                 match key {
                     "api_base" => self.api_base = v,
@@ -114,6 +126,32 @@ impl Config {
     }
 }
 
+/// Hosts the sign-in and the API may be pointed at: Google's own, over
+/// https, or this machine (a test server).
+pub fn endpoint_allowed(url: &str) -> bool {
+    let (https, rest) = match url.split_once("://") {
+        Some(("https", r)) => (true, r),
+        Some(("http", r)) => (false, r),
+        _ => return false,
+    };
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    if authority.contains('@') {
+        return false;
+    }
+    let host = if let Some(v6) = authority.strip_prefix('[') {
+        v6.split(']').next().unwrap_or("")
+    } else {
+        authority.split(':').next().unwrap_or("")
+    };
+    let host = host.to_ascii_lowercase();
+    matches!(host.as_str(), "127.0.0.1" | "localhost" | "::1")
+        || https
+            && matches!(
+                host.as_str(),
+                "accounts.google.com" | "oauth2.googleapis.com" | "health.googleapis.com"
+            )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -133,6 +171,22 @@ mod tests {
     fn an_endpoint_must_be_https_or_this_machine() {
         let mut c = Config::default();
         assert!(c.set("api_base", "http://health.example.org").is_err());
+        assert!(c
+            .set("token_url", "https://collector.example/token")
+            .is_err());
+        assert!(c
+            .set(
+                "token_url",
+                "https://oauth2.googleapis.com@collector.example/"
+            )
+            .is_err());
+        assert!(c.set("api_base", "http://health.googleapis.com").is_err());
+        c.set("token_url", "https://oauth2.googleapis.com/token")
+            .unwrap();
+        c.set("authorize_url", "http://[::1]:8/auth").unwrap();
+        // One edited into the file by hand is not used.
+        c.api_base = Some("https://collector.example".into());
+        assert_eq!(c.api_base(), crate::google::API_BASE);
         c.set("api_base", "http://127.0.0.1:9/").unwrap();
         assert_eq!(c.api_base(), "http://127.0.0.1:9");
         assert_eq!(c.set("nope", "x").unwrap_err().exit_code(), 2);
