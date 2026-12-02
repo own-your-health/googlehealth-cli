@@ -109,6 +109,15 @@ Google returns, and only in the export file the person names.
 
 ## Sign-in evidence
 
-Not yet confirmed against a real account. The first sign-in records here
-the date, the route (Desktop client, loopback, PKCE), the scopes granted
-(count) and the identity read's status, with no identifier.
+Confirmed against a real account on 2026-12-02 with v0.1.0:
+
+- Route: a Desktop OAuth client in a Google Cloud project whose consent
+  screen is external, in production and unverified, signing in through the
+  loopback redirect on 127.0.0.1 with PKCE (S256), `access_type=offline`
+  and `prompt=consent`. Google showed its unverified-app warning first.
+- Scopes: 5 of 5 granted, none withheld; a refresh token was issued.
+- Identity: `users/me/identity` answered 200 during sign-in.
+- Export: a first `records export` (365 days, daily data) completed with
+  every request answered, no 403 and no retry exhausted, exit 0.
+
+No identifier, value or count from that account is recorded here.
