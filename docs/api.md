@@ -95,8 +95,9 @@ unread:
 
 It is cleared, so the next default export reads the last year again
 (`--all` for everything older), when a sign-in grants a category the profile
-did not have, and when a type Google refused at the last export
-(`ProfileSettings.denied`) is served.
+did not have, and when a type Google refused at an earlier export
+and has not served since (`ProfileSettings.denied`) is served. A sign-in to
+another Google account clears that list too.
 
 ## Terms
 

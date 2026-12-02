@@ -47,9 +47,11 @@ pub struct ProfileSettings {
     /// export's default start.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_export_until: Option<String>,
-    /// Data types Google refused this account at the last export
-    /// (`DATA_ACCESS_DENIED`, or a scope it would not honour). When one
-    /// becomes readable, its history is read again.
+    /// Data types Google refused this account at an earlier export
+    /// (`DATA_ACCESS_DENIED`, or a scope it would not honour), until a run
+    /// reads them, named by the label an export prints (`heart-rate
+    /// (intraday)` for an intraday read). A run that reads one clears
+    /// `last_export_until`, so its history is read again.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub denied: Vec<String>,
 }

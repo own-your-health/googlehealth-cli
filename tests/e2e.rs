@@ -494,6 +494,16 @@ fn a_new_category_at_sign_in_reads_history_again() {
     .unwrap();
     login(&c).unwrap();
     assert!(c.settings(&adult1()).unwrap().last_export_until.is_none());
+
+    // Another Google account on the profile owes nothing the last one was
+    // refused.
+    c.update_profile(&adult1(), |s| {
+        s.health_user_id = Some("0000example0002".into());
+        s.denied = vec!["irregular-rhythm-notification".into()];
+    })
+    .unwrap();
+    login(&c).unwrap();
+    assert!(c.settings(&adult1()).unwrap().denied.is_empty());
     c.update_profile(&adult1(), |s| {
         s.last_export_until = Some("2026-03-03".into())
     })
