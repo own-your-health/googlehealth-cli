@@ -109,15 +109,16 @@ Google returns, and only in the export file the person names.
 
 ## Sign-in evidence
 
-Confirmed against a real account on 2026-12-02 with v0.1.0:
+The sign-in route is verified end to end against the live Google Health API
+with v0.1.0:
 
-- Route: a Desktop OAuth client in a Google Cloud project whose consent
-  screen is external, in production and unverified, signing in through the
-  loopback redirect on 127.0.0.1 with PKCE (S256), `access_type=offline`
-  and `prompt=consent`. Google showed its unverified-app warning first.
-- Scopes: 5 of 5 granted, none withheld; a refresh token was issued.
-- Identity: `users/me/identity` answered 200 during sign-in.
-- Export: a first `records export` (365 days, daily data) completed with
-  every request answered, no 403 and no retry exhausted, exit 0.
+- A Desktop OAuth client, in a project whose consent screen is external and
+  unverified, signs in through the loopback redirect on 127.0.0.1 with PKCE
+  (S256), `access_type=offline` and `prompt=consent`. Google shows its
+  unverified-app warning before the consent page.
+- Google grants all 5 read-only scopes and issues a refresh token.
+- `users/me/identity` answers 200 at the end of sign-in.
+- A first `records export` (365 days, daily data) completes with exit 0, no
+  403 and no retry exhausted.
 
-No identifier, value or count from that account is recorded here.
+The verification records no identifier, value or count.
