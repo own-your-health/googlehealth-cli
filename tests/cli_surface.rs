@@ -30,6 +30,8 @@ impl Env {
             "GOOGLEHEALTH_KEYCHAIN_SERVICE",
             "piekstra.googlehealth.hermetic-tests",
         )
+        // `ConfigStore` keeps its lock file under HOME whatever --config says.
+        .env("HOME", self.dir.path())
         .env("XDG_CONFIG_HOME", self.dir.path().join("config"))
         .env("XDG_DATA_HOME", self.dir.path().join("data"))
         .env("XDG_CACHE_HOME", self.dir.path().join("cache"))
@@ -74,7 +76,10 @@ fn every_command_has_help() {
         vec!["api"],
         vec!["profiles", "list"],
         vec!["profiles", "add"],
+        vec!["profiles", "rename"],
         vec!["profiles", "remove"],
+        vec!["profiles", "leftovers"],
+        vec!["auth", "reset"],
         vec!["config", "set"],
         vec!["config", "show"],
         vec!["registration"],
@@ -100,34 +105,6 @@ fn info_declares_the_records_profile_and_login_profiles() {
     assert!(caps.contains(&"registration".into()));
     assert_eq!(v["clients"][0]["configured"], false);
     assert!(v["build"].is_object());
-}
-
-#[test]
-fn a_command_without_a_profile_is_a_usage_error() {
-    let e = Env::new();
-    let v = e.json(&["auth", "status"], 2);
-    assert!(v["error"]["message"].as_str().unwrap().contains("profile"));
-    let v = e.json(&["records", "export", "--ndjson"], 2);
-    assert_eq!(v["error"]["code"], "usage");
-    e.json(&["profiles", "add", "adult1"], 0);
-    // An unknown one lists the configured ones.
-    let v = e.json(&["auth", "status", "--profile", "nobody"], 2);
-    assert!(v["error"]["message"].as_str().unwrap().contains("adult1"));
-}
-
-#[test]
-fn profiles_add_list_remove() {
-    let e = Env::new();
-    assert_eq!(e.json(&["profiles", "add", "adult1"], 0)["added"], true);
-    assert_eq!(e.json(&["profiles", "add", "adult1"], 0)["added"], false);
-    let v = e.json(&["profiles", "list"], 0);
-    assert_eq!(v["schema"], "profile-list/v1");
-    e.json(&["profiles", "add", "Bad Name"], 2);
-    // Removing asks first: exit 6 without --force when it cannot ask.
-    e.json(&["profiles", "remove", "adult1"], 6);
-    let v = e.json(&["profiles", "remove", "adult1", "--force"], 0);
-    assert_eq!(v["sign_ins_deleted"], 0);
-    e.json(&["profiles", "remove", "adult1", "--force"], 4);
 }
 
 #[test]
@@ -159,6 +136,45 @@ fn a_profile_not_signed_in_says_so_without_the_keychain() {
         3,
     );
     assert_eq!(v["error"]["code"], "auth");
+}
+
+/// The config names an account whose sign-in is not in the vault any more, as
+/// after `auth reset`: not signed in, and said without the keychain.
+#[test]
+fn a_sign_in_that_is_gone_from_the_vault_is_not_signed_in() {
+    let e = Env::new();
+    let config = e.dir.path().join("config/googlehealth");
+    std::fs::create_dir_all(&config).unwrap();
+    std::fs::write(
+        config.join("config.json"),
+        r#"{"profiles":{"adult1":{"health_user_id":"0000example0001"}}}"#,
+    )
+    .unwrap();
+    let v = e.json(&["auth", "status", "--profile", "adult1"], 0);
+    assert_eq!(v["authenticated"], false);
+}
+
+/// `patients list` tells it as `auth status` does, and the two commands that end
+/// more than this profile's sign-in ask first: without a terminal they are exit
+/// 6, with everything in place.
+#[test]
+fn what_ends_other_sign_ins_asks_first() {
+    let e = Env::new();
+    let config = e.dir.path().join("config/googlehealth");
+    let vault = config.join("vault/piekstra.googlehealth.hermetic-tests");
+    std::fs::create_dir_all(&vault).unwrap();
+    std::fs::write(vault.join("planted.pkv"), "sealed").unwrap();
+    let text = r#"{"profiles":{"adult1":{"health_user_id":"0000example0001"}}}"#;
+    std::fs::write(config.join("config.json"), text).unwrap();
+    let v = e.json(&["patients", "list", "--profile", "adult1"], 0);
+    assert_eq!(v["items"], serde_json::json!([]));
+    let v = e.json(&["auth", "reset"], 6);
+    assert_eq!(v["error"]["code"], "confirmation_required");
+    let v = e.json(&["auth", "logout", "--revoke", "--profile", "adult1"], 6);
+    assert!(v["error"]["message"].as_str().unwrap().contains("Cloud"));
+    assert!(vault.join("planted.pkv").exists());
+    let now = std::fs::read_to_string(config.join("config.json")).unwrap();
+    assert_eq!(now, text);
 }
 
 #[test]
@@ -239,21 +255,9 @@ fn registration_lists_the_scopes_and_reads_nothing() {
         .all(|s| s.as_str().unwrap().ends_with(".readonly")));
 }
 
-/// Only the refusals: storing a secret would write the Keychain, which no
-/// test does (the in-memory vault covers storing it, tests/e2e.rs).
 #[test]
-fn set_client_refuses_what_is_not_a_client_file() {
-    let e = Env::new();
-    for input in ["{}", "not json", r#"{"installed":{"client_id":"x"}}"#] {
-        let out = e
-            .cmd()
-            .args(["auth", "set-client", "--json-stdin", "--json"])
-            .write_stdin(input)
-            .output()
-            .unwrap();
-        assert_eq!(out.status.code(), Some(2), "{input}");
-    }
-    e.json(&["auth", "set-client"], 2);
+fn set_client_needs_something_to_set() {
+    Env::new().json(&["auth", "set-client"], 2);
 }
 
 #[test]

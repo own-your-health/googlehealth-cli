@@ -25,6 +25,9 @@ pub struct State {
     pub fail_once: HashMap<String, u16>,
     /// Answer every request to a path containing the key with this status.
     pub fail_always: HashMap<String, (u16, String)>,
+    /// What another process does while the next request to a path containing
+    /// the key is being answered.
+    pub meanwhile: Option<(String, Box<dyn FnOnce() + Send>)>,
 }
 
 pub struct Mock {
@@ -71,6 +74,12 @@ impl Mock {
         let mut s = self.state.lock().unwrap();
         s.fail_always.clear();
         s.fail_once.clear();
+    }
+
+    /// Runs on the mock's thread, where a failed assertion fails no test: send
+    /// what it found back.
+    pub fn meanwhile(&self, path_part: &str, change: impl FnOnce() + Send + 'static) {
+        self.state.lock().unwrap().meanwhile = Some((path_part.into(), Box::new(change)));
     }
 
     pub fn fail_always(&self, path_part: &str, status: u16, body: &str) {
@@ -120,6 +129,14 @@ fn serve(stream: TcpStream, state: &Arc<Mutex<State>>) {
         body: body.clone(),
         bearer: bearer.clone(),
     };
+    let due = {
+        let mut s = state.lock().unwrap();
+        let here = |(part, _): &mut (String, _)| hit.path.contains(part.as_str());
+        s.meanwhile.take_if(here)
+    };
+    if let Some((_, change)) = due {
+        change();
+    }
     let (status, text) = route(state, &hit);
     state.lock().unwrap().hits.push(hit);
     let mut out = stream;
@@ -162,6 +179,9 @@ fn route(state: &Arc<Mutex<State>>, hit: &Hit) -> (u16, String) {
         } else {
             (400, r#"{"error":"unsupported_grant_type"}"#.into())
         };
+    }
+    if hit.path == "/revoke" {
+        return (200, "{}".into());
     }
     if hit
         .bearer

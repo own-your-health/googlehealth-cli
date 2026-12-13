@@ -1,5 +1,5 @@
 //! Command implementations. `main` builds a [`Ctx`] and dispatches; the
-//! tests build one over an in-memory vault.
+//! tests build one over a vault with an in-memory key.
 
 pub mod api;
 pub mod auth;
@@ -9,18 +9,19 @@ pub mod profiles;
 pub mod records;
 pub mod registration;
 
-use std::sync::Arc;
-
+use pk_cli_auth::oauth::TokenSet;
 use pk_cli_auth::refresh_lock::RefreshLock;
-use pk_cli_config::profile::{self, ProfileName};
+use pk_cli_auth::vault::Vault;
+use pk_cli_config::profile::{ProfileName, Profiles, StorageName, StoredProfile};
 use pk_cli_config::ConfigStore;
 use pk_cli_core::{CliError, CommonArgs, Reason};
 use pk_cli_http::BlockingTransport;
 use pk_cli_secrets::CredentialStore;
+use pk_med_records::{refuse_profile, require_profile, EarlierSignIns};
 
 use crate::config::{Config, ProfileSettings};
-use crate::health::{Client, Session};
-use crate::vault::{self, Vault};
+use crate::health::{Client, Renewal, Session};
+use crate::vault::Store;
 
 pub const BIN: &str = crate::health::BIN;
 pub const REPO: &str = "own-your-health/googlehealth-cli";
@@ -28,31 +29,36 @@ pub const REPO: &str = "own-your-health/googlehealth-cli";
 /// Names the Keychain service a run uses instead of `piekstra.googlehealth`.
 /// For the test suite and for dogfooding error paths: a service that holds
 /// nothing reads as signed out without a Keychain prompt. The vault's
-/// entries move with it, to `vault.<service>/` beside the config file.
+/// entries move with it, to `vault/<service>/` beside the config file, and no
+/// browser profile is listed or removed.
 pub const KEYCHAIN_SERVICE_ENV: &str = "GOOGLEHEALTH_KEYCHAIN_SERVICE";
 
-/// The environment's `--profile`.
-pub const PROFILE_ENV: &str = "GOOGLEHEALTH_PROFILE";
+/// Opens a sign-in address (profile, address, system browser); whether
+/// something was launched.
+pub type Opener = Box<dyn Fn(&StoredProfile, &str, bool) -> Result<bool, CliError>>;
 
-/// Opens a sign-in address; whether something was launched.
-/// Removes a profile's browser profile; whether there was one.
-pub type ForgetBrowser = Box<dyn Fn(&ProfileName) -> Result<bool, CliError>>;
+/// Removes the browser profile kept under a storage name; whether there was
+/// one.
+pub type ForgetBrowser = Box<dyn Fn(&StorageName) -> Result<bool, CliError>>;
 
-pub type Opener = Box<dyn Fn(&ProfileName, &str, bool) -> Result<bool, CliError>>;
+/// What a run does outside the config and the vault: the binary's
+/// ([`Ctx::for_binary`]), or a test's.
+pub struct Browser {
+    pub open: Opener,
+    pub forget: ForgetBrowser,
+    /// The storage names a browser profile is kept under.
+    pub kept: Box<dyn Fn() -> Result<Vec<StorageName>, CliError>>,
+}
 
 pub struct Ctx {
     pub common: CommonArgs,
     /// `--profile`, before it is checked against the config.
     pub profile: Option<String>,
     pub store: ConfigStore,
-    pub vault: Arc<dyn Vault>,
-    /// The real vault, for `auth key`; `None` in memory.
-    pub shared: Option<Arc<pk_cli_auth::vault::Vault>>,
-    pub lock: RefreshLock,
-    /// Opens the consent page: (profile, address, system browser).
-    pub open: Opener,
-    /// Removes a profile's browser profile; whether there was one.
-    pub forget_browser: ForgetBrowser,
+    pub secrets: Store,
+    pub browser: Browser,
+    /// Google's revocation endpoint, or a test's.
+    pub revoke_url: String,
 }
 
 impl Ctx {
@@ -62,50 +68,46 @@ impl Ctx {
         profile: Option<String>,
     ) -> Result<Self, CliError> {
         let store = ConfigStore::new(BIN).with_override(config);
-        let test = test_service();
-        let vault = match &test {
+        let secrets = match test_service() {
             Some(service) => {
                 let path = store.path()?;
                 let dir = path.parent().unwrap_or(std::path::Path::new("."));
-                pk_cli_auth::vault::Vault::new(
-                    CredentialStore::new(service.clone()),
-                    dir.join(format!("vault.{service}")),
+                let entries = dir.join("vault").join(&service);
+                Store::new(
+                    Vault::new(CredentialStore::new(service), entries),
+                    RefreshLock::at(dir.join("refresh.lock")),
                 )
             }
-            None => pk_cli_auth::vault::Vault::for_binary(BIN)?,
+            None => Store::new(Vault::for_binary(BIN)?, RefreshLock::for_binary(BIN)?),
         };
-        let vault = Arc::new(vault);
-        let lock = match &test {
-            Some(_) => {
-                let path = store.path()?;
-                let dir = path.parent().unwrap_or(std::path::Path::new("."));
-                RefreshLock::at(dir.join("refresh.lock"))
-            }
-            None => RefreshLock::for_binary(BIN)?,
-        };
+        let hermetic = test_service().is_some();
         Ok(Ctx {
             common,
             profile,
             store,
-            vault: vault.clone(),
-            shared: Some(vault),
-            lock,
-            open: Box::new(|p: &ProfileName, url: &str, system: bool| {
-                if !system {
-                    if let Some(w) = crate::signin::open_chrome(p, url)? {
-                        // The window stays open for the person after the
-                        // sign-in; this process does not own it.
-                        std::mem::forget(w);
-                        return Ok(true);
+            secrets,
+            browser: Browser {
+                open: Box::new(|p: &StoredProfile, url: &str, system: bool| {
+                    if !system {
+                        if let Some(w) = crate::signin::open_chrome(p.storage(), url)? {
+                            // The window stays open for the person after the
+                            // sign-in; this process does not own it.
+                            std::mem::forget(w);
+                            return Ok(true);
+                        }
                     }
-                }
-                Ok(pk_cli_auth::oauth::open_browser(url))
-            }),
-            forget_browser: if test.is_some() {
-                Box::new(|_: &ProfileName| Ok(false))
-            } else {
-                Box::new(crate::signin::forget)
+                    Ok(pk_cli_auth::oauth::open_browser(url))
+                }),
+                forget: Box::new(move |storage: &StorageName| match hermetic {
+                    true => Ok(false),
+                    false => crate::signin::forget(storage),
+                }),
+                kept: Box::new(move || match hermetic {
+                    true => Ok(Vec::new()),
+                    false => crate::signin::kept(),
+                }),
             },
+            revoke_url: crate::google::REVOKE_URL.into(),
         })
     }
 
@@ -119,28 +121,78 @@ impl Ctx {
         Ok(cfg)
     }
 
-    /// The profile this command runs as: `--profile`, else
-    /// `GOOGLEHEALTH_PROFILE`, configured. Missing or unknown is exit 2,
-    /// before any Keychain read or request.
-    pub fn profile_name(&self) -> Result<ProfileName, CliError> {
-        let cfg = self.config()?;
-        profile::resolve(self.profile.as_deref(), PROFILE_ENV, &cfg.profiles, BIN)
-    }
-
-    pub fn settings(&self, p: &ProfileName) -> Result<ProfileSettings, CliError> {
-        self.config()?.profiles.settings(p)
-    }
-
-    pub fn update_profile(
+    /// Change the config as it is now and write it, as one step no other
+    /// googlehealth comes between.
+    pub fn update<T>(
         &self,
-        p: &ProfileName,
+        change: impl FnOnce(&mut Config) -> Result<T, CliError>,
+    ) -> Result<T, CliError> {
+        self.store.update(change)
+    }
+
+    /// The profiles in the config as it is now.
+    pub fn configured(&self) -> Result<Profiles, CliError> {
+        Ok(self.store.load::<Config>()?.profiles)
+    }
+
+    /// The profile this command runs as: `--profile`, which must be given and
+    /// configured (exit 2), before any Keychain read or request. There is no
+    /// default. googlehealth has had profiles from its first release.
+    pub fn stored(&self, cfg: &Config) -> Result<StoredProfile, CliError> {
+        let given = self.profile.as_deref();
+        require_profile(given, &cfg.profiles, BIN, EarlierSignIns::Never)
+    }
+
+    /// [`stored`](Self::stored) with its settings.
+    pub fn profile(&self) -> Result<(StoredProfile, ProfileSettings), CliError> {
+        let cfg = self.config()?;
+        let p = self.stored(&cfg)?;
+        let s = cfg.profiles.settings(p.name())?;
+        Ok((p, s))
+    }
+
+    /// For a command that uses no one profile's sign-in: `--profile` is exit 2.
+    pub fn no_profile(&self, command: &str) -> Result<(), CliError> {
+        refuse_profile(self.profile.as_deref(), BIN, command)
+    }
+
+    /// `p` as the config has it now, whatever it was renamed to, and its
+    /// settings; `None` once it was removed, also when a profile of the same
+    /// name was added since.
+    pub fn current(
+        &self,
+        p: &StoredProfile,
+    ) -> Result<Option<(ProfileName, ProfileSettings)>, CliError> {
+        let profiles = self.configured()?;
+        let Ok(name) = profiles.holder(p) else {
+            return Ok(None);
+        };
+        let s = profiles.settings(&name)?;
+        Ok(Some((name, s)))
+    }
+
+    /// Change the settings a run as `user` keeps for `p`. Refused once the
+    /// profile was removed, or signed in to another account: what the run
+    /// read says nothing of that one.
+    pub fn update_settings(
+        &self,
+        p: &StoredProfile,
+        user: &str,
         change: impl FnOnce(&mut ProfileSettings),
     ) -> Result<(), CliError> {
-        let mut cfg = self.config()?;
-        let mut s: ProfileSettings = cfg.profiles.settings(p)?;
-        change(&mut s);
-        cfg.profiles.set_settings(p, &s)?;
-        self.store.save(&cfg)
+        self.update(|cfg| {
+            let name = cfg.profiles.holder(p)?;
+            let mut s: ProfileSettings = cfg.profiles.settings(&name)?;
+            if s.health_user_id.as_deref() != Some(user) {
+                return Err(CliError::Auth(format!(
+                    "profile {name} was signed out, or in to another Google account, while the \
+                     command ran"
+                ))
+                .because(Reason::AccountMismatch));
+            }
+            change(&mut s);
+            cfg.profiles.set_settings(&name, &s)
+        })
     }
 
     pub fn note(&self, msg: impl AsRef<str>) {
@@ -165,7 +217,7 @@ impl Ctx {
     /// The OAuth client, its secret read from the vault.
     pub fn client(&self, cfg: &Config) -> Result<Client, CliError> {
         let id = self.client_id(cfg)?;
-        let secret = self.vault.read(vault::CLIENT_SECRET)?.ok_or_else(|| {
+        let secret = self.secrets.client_secret()?.ok_or_else(|| {
             CliError::Usage("the OAuth client's secret is not stored".into()).with_remedy(format!(
                 "`{BIN} auth set-client --json-stdin < client_secret.json`, or \
                  `{BIN} auth set-client --stdin` with the secret on standard input"
@@ -182,15 +234,12 @@ impl Ctx {
     /// Keychain read.
     pub fn signed_in_user(
         &self,
-        p: &ProfileName,
+        p: &StoredProfile,
+        s: &ProfileSettings,
         patient: Option<&str>,
     ) -> Result<String, CliError> {
-        let s = self.settings(p)?;
-        let user = s.health_user_id.clone().ok_or_else(|| {
-            CliError::Auth(format!("profile {p} is not signed in"))
-                .because(Reason::NoCredential)
-                .with_remedy(format!("`{BIN} auth login --profile {p}`"))
-        })?;
+        let p = p.name();
+        let user = s.health_user_id.clone().ok_or_else(|| not_signed_in(p))?;
         if let Some(want) = patient {
             if want != user && s.label.as_deref() != Some(want) {
                 return Err(CliError::Usage(format!(
@@ -206,27 +255,44 @@ impl Ctx {
     pub fn session<'a>(
         &'a self,
         t: &'a BlockingTransport,
-        p: &ProfileName,
+        p: &StoredProfile,
         user: &str,
     ) -> Result<Session<'a, BlockingTransport>, CliError> {
         let cfg = self.config()?;
         let client = self.client(&cfg)?;
-        let tokens = vault::load_tokens(self.vault.as_ref(), p, user)?.ok_or_else(|| {
-            CliError::Auth(format!("profile {p}'s sign-in is not stored"))
+        let tokens = self.secrets.tokens(p, user)?.ok_or_else(|| {
+            CliError::Auth(format!("profile {}'s sign-in is not stored", p.name()))
                 .because(Reason::NoCredential)
-                .with_remedy(format!("`{BIN} auth login --profile {p}`"))
+                .with_remedy(format!("`{BIN} auth login --profile {}`", p.name()))
         })?;
-        Ok(Session::new(
-            t,
-            self.vault.as_ref(),
-            &self.lock,
-            p.clone(),
-            user.to_string(),
-            client,
-            cfg.api_base().to_string(),
-            tokens,
-        ))
+        Ok(self.session_of(t, &cfg, p, tokens, Some((user, client))))
     }
+
+    /// A session over `tokens`. `renewal` names the stored sign-in they are
+    /// of, and the client that renews it; `None` while they are not stored.
+    pub fn session_of<'a>(
+        &'a self,
+        t: &'a BlockingTransport,
+        cfg: &Config,
+        p: &StoredProfile,
+        tokens: TokenSet,
+        renewal: Option<(&str, Client)>,
+    ) -> Session<'a, BlockingTransport> {
+        let renewal = renewal.map(|(user, client)| Renewal {
+            store: &self.secrets,
+            profiles: Box::new(|| self.configured()),
+            user: user.to_string(),
+            client,
+        });
+        Session::new(t, p.clone(), cfg.api_base().to_string(), tokens, renewal)
+    }
+}
+
+/// A profile with no sign-in: exit 3, naming the command.
+pub fn not_signed_in(p: &ProfileName) -> CliError {
+    CliError::Auth(format!("profile {p} is not signed in"))
+        .because(Reason::NoCredential)
+        .with_remedy(format!("`{BIN} auth login --profile {p}`"))
 }
 
 fn test_service() -> Option<String> {

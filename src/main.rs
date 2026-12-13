@@ -3,7 +3,7 @@ use pk_cli_core::info::{AuthInfo, CliInfo};
 use pk_cli_core::{output, CliError};
 use pk_cli_selfupdate::Updater;
 
-use googlehealth::cli::{Cli, Command};
+use googlehealth::cli::{AuthCmd, Cli, Command};
 use googlehealth::commands::{self, Ctx, BIN, REPO};
 
 fn main() {
@@ -13,8 +13,34 @@ fn main() {
     }
 }
 
+/// A command that uses no one profile's sign-in, by the name its refusal of
+/// `--profile` gives.
+fn profile_free(command: &Command) -> Option<&'static str> {
+    Some(match command {
+        Command::Auth(AuthCmd::SetClient(_)) => "auth set-client",
+        Command::Auth(AuthCmd::Key(_)) => "auth key",
+        Command::Auth(AuthCmd::Reset { .. }) => "auth reset",
+        Command::Auth(_) | Command::Patients(_) | Command::Records(_) | Command::Api(_) => {
+            return None
+        }
+        Command::Profiles(_) => "profiles",
+        Command::Config(_) => "config",
+        Command::Registration => "registration",
+        Command::SelfUpdate(_) => "self-update",
+        Command::Completions { .. } => "completions",
+        Command::Info => "info",
+    })
+}
+
 fn run(cli: &Cli) -> Result<(), CliError> {
-    let ctx = Ctx::for_binary(cli.common.clone(), cli.config.clone(), cli.profile.clone())?;
+    let ctx = Ctx::for_binary(
+        cli.common.clone(),
+        cli.config.clone(),
+        cli.profile.profile.clone(),
+    )?;
+    if let Some(command) = profile_free(&cli.command) {
+        ctx.no_profile(command)?;
+    }
     match &cli.command {
         Command::Auth(cmd) => commands::auth::run(&ctx, cmd),
         Command::Patients(cmd) => commands::patients::run(&ctx, cmd),

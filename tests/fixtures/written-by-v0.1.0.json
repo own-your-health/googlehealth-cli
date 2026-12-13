@@ -1,0 +1,29 @@
+{
+  "config": {
+    "client_id": "000-example.apps.googleusercontent.com",
+    "profiles": {
+      "adult1": {
+        "health_user_id": "0000example0001",
+        "label": "adult1",
+        "scopes": [
+          "sleep.readonly"
+        ],
+        "last_export_until": "2026-02-28"
+      },
+      "adult2": {
+        "health_user_id": "0000example0002",
+        "scopes": [
+          "sleep.readonly"
+        ],
+        "last_export_until": "2026-02-28"
+      }
+    }
+  },
+  "vault": {
+    "fd204dd8590ce8bf2e5f58208f48a8c532081c517c16f289a6a28674e4a056de.pkv": "UEtWMVFW0KrVHacF5dd/Dy4TuBDG6mT2FxHSFSlmc4i8pToISoZq7+iPZEk4gKUqR15w4epLH9XQ4eVE1D1aZqfN8zw3TK0WEB8M8G2tipcX+VVaYGSZ0u8G1bW1p6bX",
+    "35f0c9a06eec6c61c1448f00d63d6addd7cdd1ab9407ee470e6719bddbd59032.pkv": "UEtWMdKfBbZHSZyoxdJPVOwgnGDCuNePAcmdkYIj12c+ScKB5Nyn24Fl+JHwis1SfLstH8iFKREOc8cWoT0BvxWsxHpXXNxaUu3g18kpCKAzGBLQ+QNUxWpZ1zjM4LfHT6wdEX8ttcbNycgAG1cmlqzXS9KO9Hezmzi/iENtx/FjuoaCfEbUU5ZaBG0nn8YwRT51mH2FXSvXnStfl8ILVWPbYI3beBEwQPsFhFCxzfYTMvAiEq4wIHB05lDWOmP/LFZruWQTN1jQC/0wkC+PYqRjmziuyyIM6Xet81OwohZd1t1vYaOlvgTG++0AYxLLPQMQo7C4QE606zf6mhqcB9M0+OpaRO/Y0scv42XE16a/s3O5/aPPv3yrW0qFDcObOT5ER30E47mMP+XxSxoW/REw49rObsfNcVdVFcWk",
+    "1cc1c45dd065cc679df7b4822444464d7af7f7f64ca99172bdc257f93310752c.pkv": "UEtWMeom8lTjvz+14H4yKE8SQfZQTO3lWZm4DkoPsR3lrshDujgm+WPY60mFokiA7eQuKBUul1UAp3tw4Hnm3DdGGDLFCVyACcdNTK8SBX011WhZEKvVZgbPnZGHErH4nv1DR9w1Tp/2x5b1p8yCPkBpEFe/doIfImZ0VSpoULE4T1xZSMnXRRLJL/dwvY64XbgGZK3pxQ2Rg3+sYLUhWwQP7VLdfPrlKE5PxFUnKBsOtKTB2ZZdxTfcbgOunn6Q4iieNUMuOO+VezI4DlVbqEjHHwZ00FfWshP/a0Vhk4VdDGJ8FatUZkF9yHvYPiQLhba7gTt8paVKuV1MJHLVf6mAAdomE2DSjbjB9sT8eJLQmtNEvbBGVKigWr8Xi8Rfupz9kv0E2os4WxHvZQDYJbg6lG3ELdkthS/1+3hDxqQ=",
+    "b202ad632933445144244dc03b9068d7fc5efbaebddb15989ea19039b13cab88.pkv": "UEtWMXg7o/ETrv5GPPkRZKmgWuEeCM6q0KMdGNehtQI1PB2fR6t63f0yUHnAN4M5EEG4yCZwFGMaLINVXwNVLSb9t5pI2737aDX7cO+XpXulMExgbEPO7Xfx4Ze0sH33zmO4JKcbGg0CZh4O+C5A/eVHWqTii1fvtMcSMcDrUga2cLRjq5hkQkAsuN1Jg2wqGsQGDpNAwpY49wMalVo49j/4DCgf3vGVoiqxP4ob+Qr/ukqiOzX6VkrLz/vxYKBGClszO9zlQOQhspHaqk+p8VQq6Pf0OlfcbEX990dx9HczEsU4v7S+X0l6jKcnz3yGugbUTcrJ3g4BPeCE1zUGi5UlISuhtsi3SZHJo1fmZOEPHIz/Cf4J+fuGyc/2efxkirRmgufwNO3F0Hh041QnMUHJx4q+XglJ1x0P+MJ1Fp0="
+  },
+  "vault_key": "{\"format\":1,\"key\":\"abababababababababababababababababababababababababababababababab\"}"
+}

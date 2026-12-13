@@ -2,8 +2,21 @@
 
 use clap::{Args, Parser, Subcommand};
 use clap_complete::Shell;
+use pk_cli_config::profile::command::ProfilesWithoutAdopt;
+use pk_cli_config::profile::{FlagHelp, ProfileFlag};
 use pk_cli_core::CommonArgs;
 use pk_cli_selfupdate::SelfUpdateArgs;
+
+/// What `--profile`'s help says.
+pub struct Help;
+
+impl FlagHelp for Help {
+    const ABOUT: &'static str =
+        "The login to use, one per Google account. Every command that uses a sign-in (auth login, \
+         auth status, auth logout, patients, records, api) requires it; the others refuse it. \
+         There is no default.";
+    const SIGN_IN: &'static str = "auth login --profile <NAME>";
+}
 
 /// Export your own wearable data (Fitbit and other devices) from the Google
 /// Health API as daily FHIR Observations. Read-only. Unofficial; not
@@ -18,11 +31,8 @@ pub struct Cli {
     #[arg(long, global = true, value_name = "PATH", env = "GOOGLEHEALTH_CONFIG")]
     pub config: Option<std::path::PathBuf>,
 
-    /// The login a command runs as: one Google account
-    /// (`googlehealth profiles list`). Required by every command that uses
-    /// a sign-in; `GOOGLEHEALTH_PROFILE` when not given.
-    #[arg(long, global = true, value_name = "NAME")]
-    pub profile: Option<String>,
+    #[command(flatten)]
+    pub profile: ProfileFlag<Help>,
 
     #[command(subcommand)]
     pub command: Command,
@@ -43,10 +53,11 @@ pub enum Command {
     /// One read of the Google Health API as the signed-in account:
     /// `googlehealth api GET v4/users/me/identity`.
     Api(ApiArgs),
-    /// The logins this install signs in as, one per Google account
-    /// (profile-list/v1).
+    /// The logins this install signs in as, one per Google account: list,
+    /// add, rename and remove them, and list what no profile has
+    /// (profile-list/v1, profile-change/v1, profile-leftovers/v1).
     #[command(subcommand)]
-    Profiles(ProfilesCmd),
+    Profiles(ProfilesWithoutAdopt),
     /// Non-secret settings: the OAuth client id.
     #[command(subcommand)]
     Config(ConfigCmd),
@@ -69,7 +80,7 @@ pub enum AuthCmd {
     /// its health data (Google's consent page, PKCE, a redirect to this
     /// machine). Run once per Google account.
     Login(LoginArgs),
-    /// Each profile's sign-in and whether it can still be used
+    /// The profile's sign-in and whether it can still be used
     /// (auth-status/v1). Reads the Keychain only with --check.
     Status(StatusArgs),
     /// Remove the profile's stored sign-in; --revoke also asks Google to
@@ -82,6 +93,16 @@ pub enum AuthCmd {
     /// macOS had to ask (auth-key/v1). The first command to run after an
     /// install, with someone at the screen.
     Key(pk_cli_auth::key::KeyArgs),
+    /// Remove every stored sign-in, the OAuth client's secret and the vault's
+    /// key from the Keychain (auth-reset/v1): the way out when the key is
+    /// lost. Every --config shares the one vault, so the sign-ins of the
+    /// others go too. Google is not told. Asks first; without a terminal it
+    /// needs --force (exit 6).
+    Reset {
+        /// Do not ask first.
+        #[arg(long)]
+        force: bool,
+    },
 }
 
 #[derive(Args, Debug)]
@@ -114,10 +135,14 @@ pub struct StatusArgs {
 
 #[derive(Args, Debug)]
 pub struct LogoutArgs {
-    /// Also ask Google to revoke the sign-in, so the grant no longer shows
+    /// Also ask Google to revoke the sign-in. It ends every sign-in of this
+    /// Google account with the same Cloud project, so the grant no longer shows
     /// under the Google account's third-party access.
     #[arg(long)]
     pub revoke: bool,
+    /// Do not ask before --revoke.
+    #[arg(long, requires = "revoke")]
+    pub force: bool,
 }
 
 #[derive(Args, Debug)]
@@ -138,25 +163,9 @@ pub struct SetClientArgs {
 #[derive(Subcommand, Debug)]
 pub enum PatientsCmd {
     /// The signed-in account of the profile: Google's healthUserId and the
-    /// household's label. Reads the config file only.
+    /// household's label. Reads no Keychain item.
     #[command(visible_alias = "ls")]
     List,
-}
-
-#[derive(Subcommand, Debug)]
-pub enum ProfilesCmd {
-    /// The configured profiles (profile-list/v1).
-    #[command(visible_alias = "ls")]
-    List,
-    /// Add a profile: 1-32 lowercase letters, digits, '-' or '_' (`adult1`).
-    Add { name: String },
-    /// Remove a profile with its sign-in and its browser profile.
-    Remove {
-        name: String,
-        /// Do not ask first.
-        #[arg(long)]
-        force: bool,
-    },
 }
 
 #[derive(Subcommand, Debug)]

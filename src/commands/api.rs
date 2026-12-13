@@ -45,8 +45,8 @@ pub fn run(ctx: &Ctx, args: &ApiArgs) -> Result<(), CliError> {
             )))
         }
     };
-    let p = ctx.profile_name()?;
-    let user = ctx.signed_in_user(&p, None)?;
+    let (p, s) = ctx.profile()?;
+    let user = ctx.signed_in_user(&p, &s, None)?;
     let t = transport()?;
     let session = ctx.session(&t, &p, &user)?;
     let out = match body {
