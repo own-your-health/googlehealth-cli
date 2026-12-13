@@ -6,15 +6,16 @@
 use std::time::Duration;
 
 use pk_cli_auth::oauth::{ClientAuth, OAuthClient, TokenRequest, TokenSet};
-use pk_cli_auth::refresh_lock::RefreshLock;
-use pk_cli_config::profile::ProfileName;
+use pk_cli_auth::profile::store_renewal;
+use pk_cli_auth::refresh_lock::Renewing;
+use pk_cli_config::profile::{ProfileName, Profiles, StoredProfile};
 use pk_cli_core::transport::{percent_encode, HttpRequest, HttpResponse, Transport};
 use pk_cli_core::{block_on, CliError, Reason};
 use pk_cli_secrets::Secret;
 use serde_json::{json, Value};
 
 use crate::google::API_VERSION;
-use crate::vault::{self, Vault};
+use crate::vault::Store;
 
 pub const BIN: &str = "googlehealth";
 
@@ -65,41 +66,45 @@ impl Client {
     }
 }
 
-/// One profile's signed-in Google account, for a run of requests.
-pub struct Session<'a, T: Transport> {
-    pub transport: &'a T,
-    pub vault: &'a dyn Vault,
-    pub lock: &'a RefreshLock,
-    pub profile: ProfileName,
+/// How a stored sign-in is renewed: where it is kept, and the client that
+/// renews it.
+pub struct Renewal<'a> {
+    pub store: &'a Store,
+    /// The profiles in the config as it is now: a renewal is stored only for
+    /// a profile that is still there.
+    pub profiles: Box<dyn Fn() -> Result<Profiles, CliError> + 'a>,
+    /// The account (`healthUserId`). It is in the entry's name, so what is read
+    /// again there is never another account's.
     pub user: String,
     pub client: Client,
-    pub api_base: String,
+}
+
+/// One profile's signed-in Google account, for a run of requests.
+pub struct Session<'a, T: Transport> {
+    transport: &'a T,
+    profile: StoredProfile,
+    api_base: String,
     tokens: std::cell::RefCell<TokenSet>,
+    /// `None` for a sign-in that is not stored yet: it is an hour from its end.
+    renewal: Option<Renewal<'a>>,
     /// How a wait between tries is spent; the tests pass one that returns.
     pub sleep: fn(Duration),
 }
 
 impl<'a, T: Transport> Session<'a, T> {
-    #[allow(clippy::too_many_arguments)]
     pub fn new(
         transport: &'a T,
-        vault: &'a dyn Vault,
-        lock: &'a RefreshLock,
-        profile: ProfileName,
-        user: String,
-        client: Client,
+        profile: StoredProfile,
         api_base: String,
         tokens: TokenSet,
+        renewal: Option<Renewal<'a>>,
     ) -> Self {
         Session {
             transport,
-            vault,
-            lock,
             profile,
-            user,
-            client,
             api_base,
             tokens: std::cell::RefCell::new(tokens),
+            renewal,
             sleep: std::thread::sleep,
         }
     }
@@ -117,12 +122,23 @@ impl<'a, T: Transport> Session<'a, T> {
     /// token is still the one Google refused (another process may have
     /// renewed meanwhile); without, when the stored one is due.
     fn renew(&self, refused: Option<&str>) -> Result<(), CliError> {
-        let fresh = self.lock.renew(
+        let Some(r) = &self.renewal else {
+            return Err(
+                CliError::Auth("Google refused the sign-in it had just given".into())
+                    .because(Reason::CredentialRefused)
+                    .with_remedy(login_remedy(self.profile.name())),
+            );
+        };
+        let fresh = r.store.lock.renew(
+            Renewing::KeyNamesTheAccount,
             || {
-                vault::load_tokens(self.vault, &self.profile, &self.user)?.ok_or_else(|| {
+                // Before the refresh token is used: a profile removed meanwhile
+                // is read and renewed no more.
+                (r.profiles)()?.holder(&self.profile)?;
+                r.store.tokens(&self.profile, &r.user)?.ok_or_else(|| {
                     CliError::Auth("the sign-in was removed".into())
                         .because(Reason::NoCredential)
-                        .with_remedy(login_remedy(&self.profile))
+                        .with_remedy(login_remedy(self.profile.name()))
                 })
             },
             |latest| match refused {
@@ -133,12 +149,12 @@ impl<'a, T: Transport> Session<'a, T> {
                 let refresh = latest.refresh_token().ok_or_else(|| {
                     CliError::Auth("the stored sign-in has no refresh token".into())
                         .because(Reason::CredentialRefused)
-                        .with_remedy(login_remedy(&self.profile))
+                        .with_remedy(login_remedy(self.profile.name()))
                 })?;
                 let oauth = OAuthClient::new(self.transport, BIN, env!("CARGO_PKG_VERSION"));
                 let answer = block_on(oauth.token(
-                    &self.client.token_url,
-                    &self.client.auth(),
+                    &r.client.token_url,
+                    &r.client.auth(),
                     &TokenRequest::refresh(&refresh),
                 ))
                 .map_err(|e| {
@@ -150,13 +166,15 @@ impl<'a, T: Transport> Session<'a, T> {
                             e.message()
                         ))
                         .because(Reason::CredentialRefused)
-                        .with_remedy(login_remedy(&self.profile))
+                        .with_remedy(login_remedy(self.profile.name()))
                     } else {
                         e
                     }
                 })?;
                 let fresh = TokenSet::from_response(answer, now(), Some(&latest));
-                vault::save_tokens(self.vault, &self.profile, &self.user, &fresh)?;
+                store_renewal(&r.profiles, &self.profile, |_| {
+                    r.store.put(&self.profile, &r.user, &fresh)
+                })?;
                 Ok(fresh)
             },
         )?;
@@ -193,11 +211,11 @@ impl<'a, T: Transport> Session<'a, T> {
                         .retry_after(now() as i64)
                         .unwrap_or(Duration::from_secs(1 << attempt));
                     if wait > MAX_WAIT {
-                        return Err(google_error(&resp, &self.profile));
+                        return Err(google_error(&resp, self.profile.name()));
                     }
                     (self.sleep)(wait);
                 }
-                _ => return Err(google_error(&resp, &self.profile)),
+                _ => return Err(google_error(&resp, self.profile.name())),
             }
         }
     }

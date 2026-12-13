@@ -16,6 +16,10 @@ or sequence comes from a real account. Every value is invented.
 - `*_list.json`: `dataPoints` list answers.
 - `error_*.json`: Google's error shape, from its troubleshooting page.
 
+- `written-by-v0.1.0.json`: a config, the vault's entries and its key, as
+  v0.1.0's own code wrote them with dummy values. `adult2` has a sign-in that
+  was stopped before its account was known.
+
 Device names are `Example Band 1`. Text fields hold `invented note`.
 `tests/fixture_shapes.rs` checks that these files keep the fields the export
 reads, and `tests/no_personal_data.rs` scans every tracked file.

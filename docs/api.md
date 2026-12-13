@@ -12,6 +12,10 @@ troubleshooting) and the v4 discovery document, read 2026-12-02.
 | Token | `https://oauth2.googleapis.com/token`; the secret goes in the body (`client_secret_post`) |
 | Revoke | `https://oauth2.googleapis.com/revoke` |
 
+- A revocation removes everything the Google account allowed the Cloud project,
+  and ends the tokens of every client in it
+  ([Token revocation](https://developers.google.com/identity/protocols/oauth2/web-server#tokenrevoke)),
+  so only `auth logout --revoke` sends one. `400 invalid_token` says that it had ended.
 - `prompt=consent` makes Google send a refresh token on every sign-in.
 - A renewal answer carries no new refresh token; the one held is kept.
 - The granted scopes come back in the token answer's `scope`. A category
@@ -21,7 +25,8 @@ troubleshooting) and the v4 discovery document, read 2026-12-02.
   six months, or (project in Testing) older than seven days. Exit 3, sign in
   again.
 - After the code exchange, `GET v4/users/me/identity` gives
-  `healthUserId`, which names the vault entry and the export's patient.
+  `healthUserId`, which names the vault entry and the export's patient. It is
+  read with the new sign-in before anything is stored.
 
 ## Errors
 

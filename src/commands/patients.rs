@@ -9,8 +9,7 @@ use crate::cli::PatientsCmd;
 
 pub fn run(ctx: &Ctx, cmd: &PatientsCmd) -> Result<(), CliError> {
     let PatientsCmd::List = cmd;
-    let p = ctx.profile_name()?;
-    let s = ctx.settings(&p)?;
+    let (p, s) = ctx.profile()?;
     let items: Vec<PatientContext> = s
         .health_user_id
         .iter()
@@ -26,7 +25,10 @@ pub fn run(ctx: &Ctx, cmd: &PatientsCmd) -> Result<(), CliError> {
             "{id}  {}  google-health  self",
             s.label.as_deref().unwrap_or("-")
         ),
-        None => println!("Profile {p} is not signed in (`{BIN} auth login --profile {p}`)"),
+        None => println!(
+            "Profile {0} is not signed in (`{BIN} auth login --profile {0}`)",
+            p.name()
+        ),
     }
     Ok(())
 }

@@ -50,7 +50,7 @@ dev:
 # GOOGLEHEALTH_KEYCHAIN_SERVICE names a service that holds nothing, and the
 # config, data and cache live under target/smoke. No browser starts.
 SMOKE_DIR := $(CURDIR)/target/smoke
-SMOKE := GOOGLEHEALTH_KEYCHAIN_SERVICE=piekstra.googlehealth.hermetic-tests \
+SMOKE := HOME=$(SMOKE_DIR) GOOGLEHEALTH_KEYCHAIN_SERVICE=piekstra.googlehealth.hermetic-tests \
 	XDG_CONFIG_HOME=$(SMOKE_DIR)/config XDG_CACHE_HOME=$(SMOKE_DIR)/cache \
 	XDG_DATA_HOME=$(SMOKE_DIR)/data GOOGLEHEALTH_CHROME=/nonexistent/chrome \
 	./target/release/$(BIN)
@@ -64,11 +64,13 @@ smoke: release
 	@$(SMOKE) profiles list --json >/dev/null
 	@$(SMOKE) auth status --json --profile smoke1 >/dev/null
 	@$(SMOKE) patients list --json --profile smoke1 >/dev/null
-	@! $(SMOKE) auth status --json >/dev/null 2>&1
+	@$(SMOKE) auth status --json >/dev/null 2>&1; \
+		test $$? -eq 2 || { echo "smoke: auth status without --profile is not exit 2"; exit 1; }
 	@! $(SMOKE) records export --profile smoke1 --ndjson >/dev/null 2>&1
-	@for c in "auth login" "auth status" "auth logout" "auth set-client" "auth key" \
+	@for c in "auth login" "auth status" "auth logout" "auth set-client" "auth key" "auth reset" \
 		"patients list" "records export" "api" "config set" "config show" \
-		"profiles list" "profiles add" "profiles remove" "registration"; do \
+		"profiles list" "profiles add" "profiles rename" "profiles remove" \
+		"profiles leftovers" "registration"; do \
 		$(SMOKE) $$c --help >/dev/null || exit 1; done
 	@echo "smoke ok"
 

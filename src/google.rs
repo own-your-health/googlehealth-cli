@@ -11,6 +11,9 @@ pub const TOKEN_URL: &str = "https://oauth2.googleapis.com/token";
 /// Google's revocation endpoint (RFC 7009).
 pub const REVOKE_URL: &str = "https://oauth2.googleapis.com/revoke";
 
+/// Where a person sees and removes what they allowed an app.
+pub const CONNECTIONS_URL: &str = "https://myaccount.google.com/connections";
+
 /// The Google Health API.
 pub const API_BASE: &str = "https://health.googleapis.com";
 

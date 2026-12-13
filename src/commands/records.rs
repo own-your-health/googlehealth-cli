@@ -91,10 +91,9 @@ fn export_cmd(ctx: &Ctx, a: &ExportArgs) -> Result<(), CliError> {
             )));
         }
     }
-    let p = ctx.profile_name()?;
-    let settings = ctx.settings(&p)?;
+    let (p, settings) = ctx.profile()?;
     let r = range(a, settings.last_export_until.as_deref(), today_local())?;
-    let user = ctx.signed_in_user(&p, a.patient.as_deref())?;
+    let user = ctx.signed_in_user(&p, &settings, a.patient.as_deref())?;
     let file = a
         .output
         .as_deref()
@@ -120,9 +119,10 @@ fn export_cmd(ctx: &Ctx, a: &ExportArgs) -> Result<(), CliError> {
         }
     };
     ctx.note(format!(
-        "exporting {} to {} for profile {p}",
+        "exporting {} to {} for profile {}",
         fmt_iso(r.since),
-        fmt_iso(r.until)
+        fmt_iso(r.until),
+        p.name()
     ));
     let (finished, result, path) = match file {
         None => {
@@ -184,7 +184,7 @@ fn export_cmd(ctx: &Ctx, a: &ExportArgs) -> Result<(), CliError> {
             // An incomplete stream changes nothing in the profile.
             if watermark != Watermark::Keep {
                 let denied = outcome.denied_after(&settings.denied);
-                ctx.update_profile(&p, |s| {
+                let kept = ctx.update_settings(&p, &user, |s| {
                     s.denied = denied.clone();
                     match watermark {
                         Watermark::Move => {
@@ -199,7 +199,16 @@ fn export_cmd(ctx: &Ctx, a: &ExportArgs) -> Result<(), CliError> {
                         Watermark::Clear => s.last_export_until = None,
                         _ => {}
                     }
-                })?;
+                });
+                // The export is written and whole: what could not be kept is
+                // where the next one starts.
+                if let Err(e) = kept {
+                    eprintln!(
+                        "warning: this export is complete, but its last day was not kept for \
+                         profile {}: {e}; the next default export reads these days again",
+                        p.name()
+                    );
+                }
             }
             if !quiet {
                 match watermark {
