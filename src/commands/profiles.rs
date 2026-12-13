@@ -11,15 +11,49 @@ use pk_cli_config::profile::command::{
 };
 use pk_cli_config::profile::leftovers::{Leftover, Leftovers, LeftoversArgs};
 use pk_cli_config::profile::{Profiles, StoredProfile};
-use pk_cli_core::CliError;
+use pk_cli_core::{output, CliError};
+use serde_json::{json, Value};
 
 use super::auth::same_sign_in;
 use super::{Ctx, BIN};
-use crate::config::Config;
+use crate::config::{Config, ProfileSettings};
 use crate::google;
 
 pub fn run(ctx: &Ctx, cmd: &ProfilesWithoutAdopt) -> Result<(), CliError> {
-    run_without_adopt(cmd, &Host(ctx), &ctx.common)
+    match cmd {
+        ProfilesWithoutAdopt::List if !ctx.json() => {
+            let rows = table(ctx)?;
+            if rows.is_empty() {
+                return run_without_adopt(cmd, &Host(ctx), &ctx.common);
+            }
+            output::table(&rows);
+            Ok(())
+        }
+        _ => run_without_adopt(cmd, &Host(ctx), &ctx.common),
+    }
+}
+
+/// `profiles list` at a terminal: each profile with its sign-in and where its
+/// last export ended. `--json` is the family's profile-list/v1. Reads no
+/// Keychain item.
+pub fn table(ctx: &Ctx) -> Result<Vec<Value>, CliError> {
+    let profiles = ctx.configured()?;
+    let mut rows = Vec::new();
+    for name in profiles.names() {
+        let s: ProfileSettings = profiles.settings(name)?;
+        let p = profiles.stored(name)?;
+        let signed_in = match &s.health_user_id {
+            Some(user) => ctx.secrets.contains(&p, user)?,
+            None => false,
+        };
+        rows.push(json!({
+            "profile": name.as_str(),
+            "signed_in": signed_in,
+            "label": s.label.unwrap_or_default(),
+            "last_export_until": s.last_export_until.unwrap_or_default(),
+        }));
+    }
+    Ok(rows)
 }
 
 /// What cli-common's `profiles` commands ask of googlehealth.

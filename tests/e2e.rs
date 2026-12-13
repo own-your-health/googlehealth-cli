@@ -966,6 +966,11 @@ fn what_v0_1_0_stored_works_without_a_new_sign_in() {
     assert!(!raw().contains("storage_name"), "{}", raw());
     read_identity(&c).unwrap();
     assert_eq!(settings(&c).label.as_deref(), Some("adult1"));
+    let table = commands::profiles::table(&c).unwrap();
+    assert_eq!(
+        (&table[0]["signed_in"], &table[0]["last_export_until"]),
+        (&Value::from(true), &Value::from("2026-02-28"))
+    );
     let before = names(&c);
     profiles(&c, rename("adult1", "home")).unwrap();
     let home = run_in(dir.path(), &keys, "home");
