@@ -140,6 +140,9 @@ pub struct LogoutArgs {
     /// under the Google account's third-party access.
     #[arg(long)]
     pub revoke: bool,
+    /// Do not ask before --revoke.
+    #[arg(long, requires = "revoke")]
+    pub force: bool,
 }
 
 #[derive(Args, Debug)]
@@ -160,7 +163,7 @@ pub struct SetClientArgs {
 #[derive(Subcommand, Debug)]
 pub enum PatientsCmd {
     /// The signed-in account of the profile: Google's healthUserId and the
-    /// household's label. Reads the config file only.
+    /// household's label. Reads no Keychain item.
     #[command(visible_alias = "ls")]
     List,
 }

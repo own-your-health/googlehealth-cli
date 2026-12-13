@@ -377,7 +377,10 @@ fn logout_removes_the_sign_in() {
     login(&c).unwrap();
     commands::auth::run(
         &c,
-        &AuthCmd::Logout(googlehealth::cli::LogoutArgs { revoke: false }),
+        &AuthCmd::Logout(googlehealth::cli::LogoutArgs {
+            revoke: false,
+            force: false,
+        }),
     )
     .unwrap();
     assert_eq!(names(&c).len(), 1);
@@ -605,7 +608,10 @@ fn rename(from: &str, to: &str) -> ProfilesWithoutAdopt {
 fn logout(c: &Ctx, revoke: bool) -> Result<(), pk_cli_core::CliError> {
     commands::auth::run(
         c,
-        &AuthCmd::Logout(googlehealth::cli::LogoutArgs { revoke }),
+        &AuthCmd::Logout(googlehealth::cli::LogoutArgs {
+            revoke,
+            force: revoke,
+        }),
     )
 }
 
@@ -792,6 +798,91 @@ fn the_exports_end_goes_to_the_profile_it_started_as() {
         let end = settings(&now).last_export_until;
         assert_eq!(end.as_deref(), (!removed).then_some("2026-03-03"));
     }
+}
+
+/// The profile is signed in to another account, or out, while an export runs: what
+/// the export learned says nothing of that one, whose own record stays.
+#[test]
+fn an_exports_end_is_not_kept_for_another_account() {
+    for now in [Some("0000example0002"), None] {
+        let mock = Mock::start();
+        let dir = tempfile::tempdir().unwrap();
+        let keys = Arc::new(MemoryKeys::new());
+        let c = ctx(dir.path(), &mock, &keys);
+        login(&c).unwrap();
+        joined(&c);
+        let (at, other) = (dir.path().to_path_buf(), keys.clone());
+        mock.meanwhile("dataTypes/weight", move || {
+            set(&run_in(&at, &other, "adult1"), |s| {
+                s.health_user_id = now.map(str::to_string);
+                s.last_export_until = Some("2026-01-31".into());
+                s.denied = vec!["theirs".into()];
+            });
+        });
+        let out = dir.path().join("out");
+        std::fs::create_dir_all(&out).unwrap();
+        export(&c, &out);
+        assert_eq!(lines(&out).last().unwrap()["complete"], true);
+        let s = settings(&c);
+        assert_eq!(s.last_export_until.as_deref(), Some("2026-01-31"));
+        assert_eq!(s.denied, ["theirs"]);
+    }
+}
+
+/// `auth status --check` with a key the keychain does not give is that error. It
+/// does not say that the sign-in, which is fine, is not valid.
+#[test]
+fn a_status_check_without_the_key_says_nothing_of_the_sign_in() {
+    let mock = Mock::start();
+    let dir = tempfile::tempdir().unwrap();
+    let keys = Arc::new(MemoryKeys::new());
+    login(&ctx(dir.path(), &mock, &keys)).unwrap();
+    for how in Refusal::ALL {
+        keys.refuse(how);
+        let c = run_in(dir.path(), &keys, "adult1");
+        let check = googlehealth::cli::StatusArgs { check: true };
+        let e = commands::auth::run(&c, &AuthCmd::Status(check)).unwrap_err();
+        assert!(e.key_not_given(), "{e}");
+    }
+}
+
+/// Two configs of v0.1.0 that each have a profile `adult1` keep both sign-ins
+/// under that name in the one vault. A sign-in under the one leaves the other's.
+#[test]
+fn a_sign_in_leaves_another_configs_account() {
+    let mock = Mock::start();
+    let dir = tempfile::tempdir().unwrap();
+    let keys = Arc::new(MemoryKeys::new());
+    let config = |name: &str| {
+        let mut c = run_in(dir.path(), &keys, "adult1");
+        c.store = ConfigStore::new("googlehealth")
+            .with_override(Some(dir.path().join(name)))
+            .with_lock_dir(dir.path());
+        c
+    };
+    for name in ["a.json", "b.json"] {
+        let theirs = r#"{"profiles":{"adult1":{"health_user_id":"0000example0002"}}}"#;
+        let ours = r#"{"profiles":{"adult1":{}}}"#;
+        let text = if name == "b.json" { theirs } else { ours };
+        std::fs::write(dir.path().join(name), text).unwrap();
+        config(name)
+            .update(|cfg| {
+                cfg.set("client_id", "000-example.apps.googleusercontent.com")?;
+                point_at(cfg, &mock);
+                Ok(())
+            })
+            .unwrap();
+    }
+    let (a, b) = (config("a.json"), config("b.json"));
+    a.secrets
+        .put_client_secret(&Secret::new("synthetic-secret"))
+        .unwrap();
+    login(&a).unwrap();
+    let t = a.secrets.tokens(&p(&a), USER).unwrap().unwrap();
+    b.secrets.put(&p(&b), "0000example0002", &t).unwrap();
+    login(&a).unwrap();
+    assert!(a.secrets.contains(&p(&a), USER).unwrap());
+    assert!(b.secrets.contains(&p(&b), "0000example0002").unwrap());
 }
 
 /// `--revoke` ends the sign-in at Google while it is still stored. One Google

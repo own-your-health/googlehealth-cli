@@ -151,13 +151,28 @@ impl Store {
         Ok(n)
     }
 
-    /// Delete every entry of `profile` but its sign-in as `user`.
-    pub fn delete_others(&self, profile: &StoredProfile, user: &str) -> Result<usize, CliError> {
-        let keep = entry_account(user);
+    /// Delete what a sign-in of `profile` as `user` replaces: the one as `former`,
+    /// the account its settings had, and what v0.1.0 left unfinished. Any other
+    /// entry under the storage name is another `--config`'s, whose profile of the
+    /// same name v0.1.0 stored there too, and stays.
+    pub fn delete_replaced(
+        &self,
+        profile: &StoredProfile,
+        user: &str,
+        former: Option<&str>,
+    ) -> Result<usize, CliError> {
+        let mut n = 0;
+        if let Some(former) = former.filter(|f| *f != user) {
+            let named = entry_account(former);
+            n += self
+                .vault
+                .remove_entries(profile.storage(), &[named.as_str()])?;
+        }
+        let unfinished = entry_account("_pending-");
         let gone = self
             .vault
-            .remove_profile_except(profile.storage(), |e| e == keep)?;
-        Ok(gone.removed)
+            .remove_profile_except(profile.storage(), |e| !e.starts_with(&unfinished))?;
+        Ok(n + gone.removed)
     }
 
     /// The vault's part of `profiles leftovers`.
@@ -261,8 +276,13 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let v = store(dir.path(), &Arc::new(MemoryKeys::new()));
         filled(&v);
-        assert_eq!(v.delete_others(&p("adult1"), "u1").unwrap(), 1);
-        assert!(v.contains(&p("adult1"), "u1").unwrap());
+        let one = p("adult1");
+        assert_eq!(v.delete_replaced(&one, "u1", Some("u1")).unwrap(), 1);
+        assert!(v.contains(&one, "u1").unwrap());
+        v.put(&one, "u3", &tokens()).unwrap();
+        assert_eq!(v.delete_replaced(&one, "u3", None).unwrap(), 0);
+        assert!(v.contains(&one, "u1").unwrap(), "another config's");
+        assert_eq!(v.delete_replaced(&one, "u1", Some("u3")).unwrap(), 1);
         assert_eq!(v.delete(&p("adult1"), Some("u1")).unwrap(), 1);
         assert_eq!(
             v.vault.names().unwrap(),

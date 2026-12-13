@@ -154,6 +154,29 @@ fn a_sign_in_that_is_gone_from_the_vault_is_not_signed_in() {
     assert_eq!(v["authenticated"], false);
 }
 
+/// `patients list` tells it as `auth status` does, and the two commands that end
+/// more than this profile's sign-in ask first: without a terminal they are exit
+/// 6, with everything in place.
+#[test]
+fn what_ends_other_sign_ins_asks_first() {
+    let e = Env::new();
+    let config = e.dir.path().join("config/googlehealth");
+    let vault = config.join("vault/piekstra.googlehealth.hermetic-tests");
+    std::fs::create_dir_all(&vault).unwrap();
+    std::fs::write(vault.join("planted.pkv"), "sealed").unwrap();
+    let text = r#"{"profiles":{"adult1":{"health_user_id":"0000example0001"}}}"#;
+    std::fs::write(config.join("config.json"), text).unwrap();
+    let v = e.json(&["patients", "list", "--profile", "adult1"], 0);
+    assert_eq!(v["items"], serde_json::json!([]));
+    let v = e.json(&["auth", "reset"], 6);
+    assert_eq!(v["error"]["code"], "confirmation_required");
+    let v = e.json(&["auth", "logout", "--revoke", "--profile", "adult1"], 6);
+    assert!(v["error"]["message"].as_str().unwrap().contains("Cloud"));
+    assert!(vault.join("planted.pkv").exists());
+    let now = std::fs::read_to_string(config.join("config.json")).unwrap();
+    assert_eq!(now, text);
+}
+
 #[test]
 fn bad_arguments_fail_before_anything_is_read() {
     let e = Env::new();

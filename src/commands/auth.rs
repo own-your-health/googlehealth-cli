@@ -264,8 +264,9 @@ fn keep(
             google::CONNECTIONS_URL
         ))
     })?;
-    ctx.secrets.delete_others(p, user)?;
-    if before.health_user_id.is_some_and(|old| old != *user) {
+    let former = before.health_user_id.as_deref();
+    ctx.secrets.delete_replaced(p, user, former)?;
+    if former.is_some_and(|old| old != user) {
         ctx.note(format!(
             "note: profile {} was signed in to another Google account; that sign-in is removed",
             p.name()
@@ -358,6 +359,14 @@ pub(super) fn same_sign_in(a: &TokenSet, b: &TokenSet) -> bool {
 
 fn logout(ctx: &Ctx, a: &LogoutArgs) -> Result<(), CliError> {
     let (p, _) = ctx.profile()?;
+    if a.revoke {
+        confirm::gate(
+            &ctx.common,
+            a.force,
+            "Revoke the sign-in at Google? That signs out every tool that uses this Google account \
+             with a client of the same Google Cloud project, not only this profile",
+        )?;
+    }
     let user = || -> Result<Option<String>, CliError> {
         Ok(ctx.current(&p)?.and_then(|(_, s)| s.health_user_id))
     };

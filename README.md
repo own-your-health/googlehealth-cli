@@ -117,10 +117,10 @@ and limits.
 | 0 | Done |
 | 1 | Something on this machine, with `error.reason` `key_not_read` when the vault's key was not given: its Keychain dialog was denied, or the keychain is locked with nobody to ask |
 | 2 | Usage, `--profile` missing or unknown included |
-| 3 | A sign-in is missing, ended or refused |
+| 3 | A sign-in is missing, ended or refused. With `error.reason` `key_not_read` it is the Keychain instead: `auth key` was refused or not answered, or `profiles leftovers` with `--no-dialog` or `--wait` did not get the key. Answer the dialog; a new sign-in does not help |
 | 4 | Not found |
 | 5 | Google, or a keychain out of reach (`error.reason` `keychain_unreachable`: the process outlived its login session, or runs with another HOME), or another googlehealth holding the sign-in lock |
-| 6 | Needs a confirmation: pass `--force` |
+| 6 | Needs a confirmation (`profiles remove`, `profiles leftovers --remove`, `auth reset`, `auth logout --revoke`): pass `--force` |
 
 ## Profiles
 
@@ -142,7 +142,7 @@ signed out.
 with nothing changed, while a Chrome window is open on that profile. `auth
 logout` removes the sign-in and leaves the Chrome profile. Neither tells Google:
 what it allowed stays listed at <https://myaccount.google.com/connections>.
-`auth logout --revoke` ends it there too. That ends every sign-in of the same
+`auth logout --revoke` ends it there too, after asking. That ends every sign-in of the same
 Google account with any client of your Google Cloud project: another profile's,
 and another tool's that uses the project.
 
@@ -158,19 +158,26 @@ Nothing to do for sign-ins: the profiles you have keep their names, sign-ins,
 Chrome profiles and settings. Scripts change where they relied on one of these:
 
 - `GOOGLEHEALTH_PROFILE` is not read. Pass `--profile`.
-- `profiles add` and `profiles remove` print `profile-change/v1`, without
-  `sign_ins_deleted` and `browser_profile_removed`.
+- `profiles add` and `profiles remove` print `profile-change/v1`: `action` says
+  what happened, `name` is what was `profile`, and `added`, `sign_ins_deleted`
+  and `browser_profile_removed` are gone.
 - `profiles add` of a configured profile is exit 2 (it was 0), and `profiles
   remove` of one that is not is exit 2 (it was 4). A setup step that may run
   twice checks `profiles list --json` first.
 - `--profile` is exit 2 with a command that uses no sign-in (`config`,
   `profiles`, `registration`, `info`, `auth set-client`, `auth key` and so on).
 - A keychain that is out of reach is exit 5 (it was 1), with `error.reason`
-  `keychain_unreachable`. A vault key that was not given is exit 1 as before,
-  now with `error.reason` `key_not_read`, also from `auth status --check`, which
-  said the sign-in was not valid.
+  `keychain_unreachable`. An ordinary command whose Keychain dialog was denied is
+  exit 1 as before, now with `error.reason` `key_not_read`, also from `auth
+  status --check`, which said the sign-in was not valid.
 - `auth login` and `auth set-client` ask the keychain before a browser opens or
   the secret is read.
+- `auth status` says `"authenticated": true` only when the sign-in is in the
+  vault, and `patients list` lists the account only then. Both went by the config
+  alone. `profiles list` at a terminal does the same.
+- `auth logout --revoke` asks first, since it signs out every tool that uses the
+  account with the same Google Cloud project. Without a terminal it needs
+  `--force` (exit 6).
 - `auth logout --revoke` removes the sign-in here when Google does not confirm
   the revocation too, with a warning. It stopped before, when Google could not
   be reached.

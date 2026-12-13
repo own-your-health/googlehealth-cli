@@ -1,5 +1,5 @@
 //! `googlehealth patients list`: the profile's signed-in account as a
-//! patient context (patient-list/v1). Reads the config file only.
+//! patient context (patient-list/v1). Reads no Keychain item.
 
 use pk_cli_core::{output, CliError};
 use pk_med_records::PatientContext;
@@ -10,8 +10,13 @@ use crate::cli::PatientsCmd;
 pub fn run(ctx: &Ctx, cmd: &PatientsCmd) -> Result<(), CliError> {
     let PatientsCmd::List = cmd;
     let (p, s) = ctx.profile()?;
-    let items: Vec<PatientContext> = s
-        .health_user_id
+    // As `auth status` tells it: an account whose sign-in is gone from the vault
+    // (`auth reset`) is not signed in. Reads no Keychain item.
+    let signed_in = match s.health_user_id {
+        Some(user) if ctx.secrets.contains(&p, &user)? => Some(user),
+        _ => None,
+    };
+    let items: Vec<PatientContext> = signed_in
         .iter()
         .map(|id| context(id, s.label.clone()))
         .collect();
@@ -20,7 +25,7 @@ pub fn run(ctx: &Ctx, cmd: &PatientsCmd) -> Result<(), CliError> {
         output::json(&to_json(&list)?);
         return Ok(());
     }
-    match &s.health_user_id {
+    match &signed_in {
         Some(id) => println!(
             "{id}  {}  google-health  self",
             s.label.as_deref().unwrap_or("-")
