@@ -152,6 +152,7 @@ fn login(c: &Ctx) -> Result<(), pk_cli_core::CliError> {
             timeout: 1,
         }),
     )
+    .map(drop)
 }
 
 fn export(c: &Ctx, out: &Path) {
@@ -613,6 +614,7 @@ fn logout(c: &Ctx, revoke: bool) -> Result<(), pk_cli_core::CliError> {
             force: revoke,
         }),
     )
+    .map(drop)
 }
 
 fn expire(c: &Ctx) {

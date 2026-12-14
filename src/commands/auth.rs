@@ -20,15 +20,18 @@ use crate::google;
 use crate::health::{now, Client};
 use crate::vault::lost_key;
 
-pub fn run(ctx: &Ctx, cmd: &AuthCmd) -> Result<(), CliError> {
-    match cmd {
+/// The command; `Ok` with the exit code to end with: a report's own (`auth
+/// key`), else 0.
+pub fn run(ctx: &Ctx, cmd: &AuthCmd) -> Result<i32, CliError> {
+    let done = match cmd {
+        AuthCmd::Key(a) => return key(ctx, a),
         AuthCmd::Login(a) => login(ctx, a),
         AuthCmd::Status(a) => status(ctx, a),
         AuthCmd::Logout(a) => logout(ctx, a),
         AuthCmd::SetClient(a) => set_client(ctx, a),
-        AuthCmd::Key(_) => unreachable!("main runs auth key"),
         AuthCmd::Reset { force } => reset(ctx, *force),
-    }
+    };
+    done.map(|()| 0)
 }
 
 /// `auth key`: a lost key names `auth reset`, as every other read of the
@@ -471,7 +474,6 @@ fn reset(ctx: &Ctx, force: bool) -> Result<(), CliError> {
     pk_cli_auth::reset::Reset::new(BIN, "Google", &ctx.secrets.vault, &ctx.secrets.lock)
         .profiles(&load)
         .shared(crate::vault::CLIENT_SECRET, "the OAuth client's secret")
-        .count_as("sessions_removed")
         .run(&pk_cli_auth::reset::ResetArgs { force }, &ctx.common)
 }
 

@@ -31,16 +31,7 @@ fn main() {
 /// The command; `Ok` with the exit code a report gave (`auth key`, whose
 /// report is printed already).
 fn run(cli: &Cli) -> Result<i32, CliError> {
-    if let Command::Auth(AuthCmd::Key(a)) = &cli.command {
-        let ctx = Ctx::for_binary(
-            cli.common.clone(),
-            cli.config.clone(),
-            cli.profile.profile.clone(),
-        )?;
-        ctx.no_profile("auth key")?;
-        return commands::auth::key(&ctx, a);
-    }
-    dispatch(cli).map(|()| 0)
+    dispatch(cli)
 }
 
 /// A command that uses no one profile's sign-in, by the name its refusal of
@@ -62,7 +53,7 @@ fn profile_free(command: &Command) -> Option<&'static str> {
     })
 }
 
-fn dispatch(cli: &Cli) -> Result<(), CliError> {
+fn dispatch(cli: &Cli) -> Result<i32, CliError> {
     let ctx = Ctx::for_binary(
         cli.common.clone(),
         cli.config.clone(),
@@ -71,8 +62,8 @@ fn dispatch(cli: &Cli) -> Result<(), CliError> {
     if let Some(command) = profile_free(&cli.command) {
         ctx.no_profile(command)?;
     }
-    match &cli.command {
-        Command::Auth(cmd) => commands::auth::run(&ctx, cmd),
+    let done = match &cli.command {
+        Command::Auth(cmd) => return commands::auth::run(&ctx, cmd),
         Command::Patients(cmd) => commands::patients::run(&ctx, cmd),
         Command::Records(cmd) => commands::records::run(&ctx, cmd),
         Command::Api(args) => commands::api::run(&ctx, args),
@@ -130,5 +121,6 @@ fn dispatch(cli: &Cli) -> Result<(), CliError> {
             output::json(&v);
             Ok(())
         }
-    }
+    };
+    done.map(|()| 0)
 }
