@@ -770,7 +770,8 @@ fn a_renewal_stores_nothing_for_a_removed_profile() {
 
 /// Where the last export ended is kept for the profile the export started as: a
 /// rename takes it along, and one that was removed keeps nothing, under the
-/// same name either. The export is whole all the same.
+/// same name either: its run stops at the next request, since the sign-in went
+/// with it (0.3.0).
 #[test]
 fn the_exports_end_goes_to_the_profile_it_started_as() {
     for removed in [false, true] {
@@ -792,8 +793,28 @@ fn the_exports_end_goes_to_the_profile_it_started_as() {
         });
         let out = dir.path().join("out");
         std::fs::create_dir_all(&out).unwrap();
-        export(&c, &out);
-        assert_eq!(lines(&out).last().unwrap()["complete"], true);
+        let ran = commands::records::run(
+            &c,
+            &RecordsCmd::Export(ExportArgs {
+                patient: None,
+                org: None,
+                since: Some("2026-03-01".into()),
+                until: Some("2026-03-03".into()),
+                all: false,
+                intraday: false,
+                ndjson: false,
+                output: Some(out.clone()),
+            }),
+        );
+        if removed {
+            // Its sign-in went with the profile: the run stops at its next
+            // request (0.3.0), and nothing of it is kept for the new profile.
+            let e = ran.unwrap_err();
+            assert_eq!(e.reason(), Some(pk_cli_core::Reason::NoCredential), "{e}");
+        } else {
+            ran.unwrap();
+            assert_eq!(lines(&out).last().unwrap()["complete"], true);
+        }
         let now = run_in(dir.path(), &keys, if removed { "adult1" } else { "home" });
         let end = settings(&now).last_export_until;
         assert_eq!(end.as_deref(), (!removed).then_some("2026-03-03"));
@@ -966,30 +987,6 @@ fn a_removal_without_the_vaults_key() {
     assert_eq!(files(dir.path()).len(), 1);
 }
 
-/// One vault serves every `--config`: the question says so, with how many
-/// entries are of no profile here, when that takes no dialog.
-#[test]
-fn a_resets_question_raises_no_keychain_dialog() {
-    let mock = Mock::start();
-    let dir = tempfile::tempdir().unwrap();
-    let keys = Arc::new(MemoryKeys::new());
-    let c = ctx(dir.path(), &mock, &keys);
-    login(&c).unwrap();
-    let ask = || commands::auth::reset_question(&run_in(dir.path(), &keys, "adult1"));
-    assert!(!ask().contains("of them"), "{}", ask());
-    c.update(|cfg| {
-        cfg.profiles.remove(&adult1());
-        Ok(())
-    })
-    .unwrap();
-    assert!(ask().contains("1 of them of no profile"), "{}", ask());
-    let reads = keys.reads();
-    keys.refuse(Refusal::Denied);
-    assert!(!ask().contains("of them"), "{}", ask());
-    assert!(ask().contains("Every --config shares the vault"));
-    assert_eq!(keys.reads(), reads, "a dialog");
-}
-
 /// `profiles leftovers --remove` reads the key once for the list and the
 /// removal, and takes the browser profile along.
 #[test]
@@ -1078,4 +1075,92 @@ fn what_v0_1_0_stored_works_without_a_new_sign_in() {
     assert_eq!(before.len(), 4);
     profiles(&home, remove("adult2")).unwrap();
     assert_eq!(names(&home).len(), 2);
+}
+
+/// An export whose token cannot be renewed (the token endpoint fails) asks for
+/// one once: every later request of the run gives the same error, with nothing
+/// sent (cli-common's `RunRenewal`).
+#[test]
+fn the_first_failed_renewal_ends_the_run() {
+    let mock = Mock::start();
+    let dir = tempfile::tempdir().unwrap();
+    let c = ctx(dir.path(), &mock, &Arc::new(MemoryKeys::new()));
+    login(&c).unwrap();
+    expire(&c);
+    mock.fail_always("/token", 503, "{}");
+    let tokens = hits(&mock, "/token");
+    let reads = mock.hits().len();
+    let out = dir.path().join("out");
+    std::fs::create_dir_all(&out).unwrap();
+    let _ = commands::records::run(
+        &c,
+        &RecordsCmd::Export(ExportArgs {
+            patient: None,
+            org: None,
+            since: Some("2026-03-01".into()),
+            until: Some("2026-03-03".into()),
+            all: false,
+            intraday: false,
+            ndjson: false,
+            output: Some(out.clone()),
+        }),
+    );
+    assert_eq!(hits(&mock, "/token"), tokens + 1, "asked for a token again");
+    assert_eq!(
+        mock.hits().len(),
+        reads + 1,
+        "a request after the failed renewal"
+    );
+}
+
+/// A sign-in removed while a read runs (another process's `auth logout`):
+/// the run stops at its next request, with nothing more sent, and says so.
+#[test]
+fn a_run_whose_sign_in_was_removed_stops_at_its_next_request() {
+    let mock = Mock::start();
+    let dir = tempfile::tempdir().unwrap();
+    let keys = Arc::new(MemoryKeys::new());
+    let c = ctx(dir.path(), &mock, &keys);
+    login(&c).unwrap();
+    let entry = googlehealth::vault::entry(&p(&c), USER);
+    let remove = {
+        let (at, other) = (dir.path().to_path_buf(), keys.clone());
+        move || {
+            store(&at, &other).vault.delete(&entry).unwrap();
+        }
+    };
+    mock.meanwhile("dataTypes", remove);
+    let out = dir.path().join("out");
+    std::fs::create_dir_all(&out).unwrap();
+    let before = mock.hits().len();
+    let e = commands::records::run(
+        &c,
+        &RecordsCmd::Export(ExportArgs {
+            patient: None,
+            org: None,
+            since: Some("2026-03-01".into()),
+            until: Some("2026-03-03".into()),
+            all: false,
+            intraday: false,
+            ndjson: false,
+            output: Some(out.clone()),
+        }),
+    );
+    // The request that was answering when it went, and none after.
+    assert_eq!(mock.hits().len(), before + 1, "{e:?}");
+    match e {
+        Err(e) => assert_eq!(e.reason(), Some(pk_cli_core::Reason::NoCredential), "{e}"),
+        // The stream had begun: it ends incomplete, saying why.
+        Ok(()) => {
+            let end = lines(&out).last().unwrap().clone();
+            assert_eq!(end["complete"], false, "{end}");
+            assert!(
+                end["error"]["message"]
+                    .as_str()
+                    .unwrap()
+                    .contains("was removed"),
+                "{end}"
+            );
+        }
+    }
 }

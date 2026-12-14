@@ -12,6 +12,9 @@ on this repository. Please do not open a public issue.
   one holds a lock, `~/.config/googlehealth/token-refresh.lock`. They are
   never printed, logged, written anywhere else, or passed in argv. The client
   secret arrives on stdin (`auth set-client --stdin` or `--json-stdin`).
+- **The config** holds no secret. The first storage name written to it leaves a
+  copy of the file as it was beside it, `config.json.before-storage-names`
+  (`0600`), for going back to a release before; it holds the same kind of content.
 - **The refresh token** keeps a sign-in usable until the person removes the
   app's access at myaccount.google.com, it goes unused for six months, or
   (for a project in Testing) seven days pass. `googlehealth auth logout
