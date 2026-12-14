@@ -8,7 +8,6 @@ use pk_cli_auth::oauth::{AuthorizationCodeFlow, OAuthClient, TokenSet};
 use pk_cli_auth::profile::browser_signin;
 use pk_cli_auth::sign_out::SignOut;
 use pk_cli_auth::vault::KEY_UNUSABLE;
-use pk_cli_config::profile::leftovers::{Leftovers, LeftoversArgs};
 use pk_cli_config::profile::StoredProfile;
 use pk_cli_core::{block_on, confirm, output, CliError, Reason};
 use pk_cli_secrets::Secret;
@@ -21,20 +20,25 @@ use crate::google;
 use crate::health::{now, Client};
 use crate::vault::lost_key;
 
-pub fn run(ctx: &Ctx, cmd: &AuthCmd) -> Result<(), CliError> {
-    match cmd {
+/// The command; `Ok` with the exit code to end with: a report's own (`auth
+/// key`), else 0.
+pub fn run(ctx: &Ctx, cmd: &AuthCmd) -> Result<i32, CliError> {
+    let done = match cmd {
+        AuthCmd::Key(a) => return key(ctx, a),
         AuthCmd::Login(a) => login(ctx, a),
         AuthCmd::Status(a) => status(ctx, a),
         AuthCmd::Logout(a) => logout(ctx, a),
         AuthCmd::SetClient(a) => set_client(ctx, a),
-        AuthCmd::Key(a) => key(ctx, a),
         AuthCmd::Reset { force } => reset(ctx, *force),
-    }
+    };
+    done.map(|()| 0)
 }
 
 /// `auth key`: a lost key names `auth reset`, as every other read of the
-/// vault does.
-fn key(ctx: &Ctx, a: &pk_cli_auth::key::KeyArgs) -> Result<(), CliError> {
+/// vault does. Its report is printed here, and its exit code returned for
+/// `main` to end with: an error returned as well would print a second
+/// document.
+pub fn key(ctx: &Ctx, a: &pk_cli_auth::key::KeyArgs) -> Result<i32, CliError> {
     let check = ctx.secrets.vault.check_key(a)?;
     let lost = check
         .failure()
@@ -53,10 +57,7 @@ fn key(ctx: &Ctx, a: &pk_cli_auth::key::KeyArgs) -> Result<(), CliError> {
             output::fail(&e, false)
         }
     };
-    if code != 0 {
-        std::process::exit(code);
-    }
-    Ok(())
+    Ok(code)
 }
 
 /// What a sign-in got from Google, before anything of it is stored.
@@ -463,57 +464,17 @@ fn revoke(ctx: &Ctx, tokens: &TokenSet) -> bool {
     false
 }
 
-/// What `auth reset` asks. One vault serves every `--config`, so it names how
-/// many entries no profile of this one has, when the vault can be listed
-/// without a Keychain dialog; its key is often why one resets it.
-pub fn reset_question(ctx: &Ctx) -> String {
-    let quietly = LeftoversArgs {
-        no_dialog: true,
-        ..Default::default()
-    };
-    let others = ctx.configured().and_then(|profiles| {
-        let mut found = Leftovers::new(BIN, &profiles)?;
-        ctx.secrets.leftovers(&quietly, &mut found)?;
-        let found = found.list().leftovers;
-        Ok(found.iter().map(|l| l.entries).sum::<usize>())
-    });
-    let others = match others {
-        Ok(0) | Err(_) => String::new(),
-        Ok(1) => ", 1 of them of no profile in this config".into(),
-        Ok(n) => format!(", {n} of them of no profile in this config"),
-    };
-    format!(
-        "Remove every sign-in in {BIN}'s vault{others}, the OAuth client's secret and the vault's \
-         key? Google is not told. Every --config shares the vault. The client is stored again \
-         (`{BIN} auth set-client`) and each profile signs in again after"
-    )
-}
-
-/// `auth reset`: every entry in the vault and its key, whichever `--config`
-/// they are of. For a key that is lost, when no entry reads; the profiles,
-/// their settings and their browser profiles stay. It asks on a terminal and
-/// needs `--force` otherwise (exit 6), decided before the vault is opened.
+/// `auth reset`: cli-common's (`pk_cli_auth::reset::Reset`). Every entry in
+/// the vault, the OAuth client's secret among them, and its key, whichever
+/// `--config` they are of; the profiles, their settings and their browser
+/// profiles stay. It asks on a terminal and needs `--force` otherwise (exit 6),
+/// before the vault is opened.
 fn reset(ctx: &Ctx, force: bool) -> Result<(), CliError> {
-    let what = "remove every --config's sign-ins, the OAuth client's secret and the vault's key";
-    confirm::require_confirmable(force, ctx.common.interactive(), what)?;
-    if !force {
-        confirm::confirm(force, &reset_question(ctx))?;
-    }
-    let removed = ctx.secrets.clear()?;
-    output::emit(
-        ctx.json(),
-        "auth-reset",
-        json!({ "entries_removed": removed }),
-        |_| {
-            println!(
-                "Removed {removed} entr{} (sign-ins and the OAuth client's secret) and the vault's \
-                 key. Google was not told: what it allowed stays listed at {}",
-                if removed == 1 { "y" } else { "ies" },
-                google::CONNECTIONS_URL
-            );
-        },
-    );
-    Ok(())
+    let load = || Ok(ctx.config()?.profiles);
+    pk_cli_auth::reset::Reset::new(BIN, "Google", &ctx.secrets.vault, &ctx.secrets.lock)
+        .profiles(&load)
+        .shared(crate::vault::CLIENT_SECRET, "the OAuth client's secret")
+        .run(&pk_cli_auth::reset::ResetArgs { force }, &ctx.common)
 }
 
 fn set_client(ctx: &Ctx, a: &SetClientArgs) -> Result<(), CliError> {

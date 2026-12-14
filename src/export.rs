@@ -34,6 +34,11 @@ pub trait Source {
         start: Civil,
         end: Civil,
     ) -> Result<Vec<Value>, CliError>;
+    /// Whether the run's renewal failed: then no request of it can be
+    /// answered, and an error is not a skip but the end of the export.
+    fn renewal_failed(&self) -> bool {
+        false
+    }
 }
 
 impl<T: pk_cli_core::transport::Transport> Source for crate::health::Session<'_, T> {
@@ -53,6 +58,9 @@ impl<T: pk_cli_core::transport::Transport> Source for crate::health::Session<'_,
         end: Civil,
     ) -> Result<Vec<Value>, CliError> {
         crate::health::Session::daily_rollup(self, data_type, start, end)
+    }
+    fn renewal_failed(&self) -> bool {
+        crate::health::Session::renewal_failed(self)
     }
 }
 
@@ -432,7 +440,9 @@ pub fn run<W: Write>(
                 ));
                 continue;
             }
-            Err(e) if e.exit_code() == 3 => return Err(e),
+            // No token: none of the types left can be read either, so the
+            // export ends incomplete rather than skip them all.
+            Err(e) if e.exit_code() == 3 || source.renewal_failed() => return Err(e),
             Err(e) => {
                 unread.push(label.clone());
                 writer.skip(Skip::search(

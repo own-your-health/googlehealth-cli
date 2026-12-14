@@ -275,3 +275,31 @@ fn completions_render() {
     let e = Env::new();
     e.cmd().args(["completions", "zsh"]).assert().success();
 }
+
+/// An export that fails before its stream begins, without --json, ends stderr
+/// with its `--json` error document, for medrec to read its reason; stdout
+/// stays empty.
+#[test]
+fn an_export_that_fails_before_its_header_ends_stderr_with_its_error_document() {
+    let e = Env::new();
+    e.json(&["profiles", "add", "adult1"], 0);
+    let out = e
+        .cmd()
+        .args([
+            "records",
+            "export",
+            "--profile",
+            "adult1",
+            "--ndjson",
+            "--since",
+            "2026-01-01",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(3));
+    assert!(out.stdout.is_empty());
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    let v: Value =
+        serde_json::from_str(stderr.lines().last().unwrap()).unwrap_or_else(|_| panic!("{stderr}"));
+    assert_eq!(v["error"]["code"], "auth", "{v}");
+}

@@ -115,12 +115,28 @@ and limits.
 | Code | Meaning |
 |---|---|
 | 0 | Done |
-| 1 | Something on this machine, with `error.reason` `key_not_read` when the vault's key was not given: its Keychain dialog was denied, or the keychain is locked with nobody to ask |
+| 1 | Something on this machine, the vault's key not given at a terminal among it: its Keychain dialog was denied there, or the keychain is locked. While the dialog is open the command waits |
 | 2 | Usage, `--profile` missing or unknown included |
-| 3 | A sign-in is missing, ended or refused. With `error.reason` `key_not_read` it is the Keychain instead: `auth key` was refused or not answered, or `profiles leftovers` with `--no-dialog` or `--wait` did not get the key. Answer the dialog; a new sign-in does not help |
+| 3 | A sign-in is missing, ended or refused, or was removed while the command ran (`no_credential`). Or the vault's key not given with nobody to answer: a read without a terminal that waited 60 seconds for its dialog (`GOOGLEHEALTH_KEYCHAIN_WAIT` sets another wait in seconds, `0` for none; do not run it again at once, since each run raises another dialog), `profiles leftovers` with `--no-dialog` or `--wait`, and `auth key` whenever it did not get the key. Answer the dialog, or run `googlehealth auth key` at the screen; a new sign-in does not help |
 | 4 | Not found |
 | 5 | Google, or a keychain out of reach (`error.reason` `keychain_unreachable`: the process outlived its login session, or runs with another HOME), or another googlehealth holding the sign-in lock |
 | 6 | Needs a confirmation (`profiles remove`, `profiles leftovers --remove`, `auth reset`, `auth logout --revoke`): pass `--force` |
+
+A key that was not given has `error.reason` `key_not_read`, whatever the exit
+code: exit 1 at a terminal, exit 3 without one past its wait, and exit 3 from
+`auth key` always (cli-common's `auth key` contract, DESIGN.md §1.4). A script
+that must tell "allow the keychain's dialog" from "sign in again" reads
+`error.reason`.
+
+A run asks Google for a new token once: when that fails, every later request of
+the run gives the same error with nothing sent. A sign-in removed while a run
+reads (`auth logout`, `profiles remove` or `auth reset` elsewhere) ends it at
+its next request, exit 3 with `error.reason` `no_credential`; an export that
+had begun ends incomplete.
+
+`records export --ndjson` that fails before its stream begins, without
+`--json`, prints the error line, then its `--json` error document as the last
+line of stderr, so medrec reads why; stdout stays empty.
 
 ## Profiles
 
@@ -151,6 +167,31 @@ and another tool's that uses the project.
 may still use a listed one.
 
 ## Upgrading
+
+### To v0.3.0
+
+On cli-common v0.57.0 and medical-common v0.6.21. Nothing to do for sign-ins.
+Scripts change where they relied on one of these:
+
+- `auth reset` is cli-common's: `auth-reset/v1` keeps `entries_removed` and adds
+  `shared_removed` (the OAuth client's secret, when it was there),
+  `ended_at_provider: false` and, where the names read without a dialog,
+  `entries_of_no_profile`. Its question and its line on
+  stderr are worded anew.
+- A run's first failed renewal is its last, and a run whose sign-in was removed
+  stops at its next request (exit 3, `no_credential`): an export that went on
+  with the tokens it held now ends there.
+- A command that nobody watches no longer waits for ever for the keychain:
+  without a terminal it ends after 60 seconds with exit 3 (`key_not_read`).
+- A missing, unknown or malformed `--profile` has a reason in the JSON error:
+  `profile_required`, `profile_unknown`, `profile_invalid`. Exit 2, as before.
+- `records export --ndjson` without `--json` that fails before its stream begins
+  ends stderr with its error document.
+
+Going back: the first `profiles add` or `rename` of this release keeps
+the config as it was, in `config.json.before-storage-names`. To return to
+v0.2.0, install it and put that file in the place of `config.json`. Profiles
+added since are not in it.
 
 ### To v0.2.0
 

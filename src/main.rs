@@ -3,14 +3,35 @@ use pk_cli_core::info::{AuthInfo, CliInfo};
 use pk_cli_core::{output, CliError};
 use pk_cli_selfupdate::Updater;
 
-use googlehealth::cli::{AuthCmd, Cli, Command};
+use googlehealth::cli::{AuthCmd, Cli, Command, RecordsCmd};
 use googlehealth::commands::{self, Ctx, BIN, REPO};
 
 fn main() {
     let cli = Cli::parse();
-    if let Err(e) = run(&cli) {
-        std::process::exit(output::fail(&e, cli.common.json));
+    match run(&cli) {
+        Ok(0) => {}
+        Ok(code) => std::process::exit(code),
+        Err(e) => {
+            // An export that failed before its stream began: after the line
+            // people read, its `--json` document as stderr's last line, for
+            // medrec to read its reason (medical-common v0.6.20). One that
+            // failed after the header ended its stream and exited already.
+            // With --json too (googlehealth takes both) the document goes to
+            // stdout, as before.
+            if let Command::Records(RecordsCmd::Export(a)) = &cli.command {
+                if a.ndjson && !cli.common.json {
+                    std::process::exit(pk_med_records::fail_before_header(&e));
+                }
+            }
+            std::process::exit(output::fail(&e, cli.common.json));
+        }
     }
+}
+
+/// The command; `Ok` with the exit code a report gave (`auth key`, whose
+/// report is printed already).
+fn run(cli: &Cli) -> Result<i32, CliError> {
+    dispatch(cli)
 }
 
 /// A command that uses no one profile's sign-in, by the name its refusal of
@@ -32,7 +53,7 @@ fn profile_free(command: &Command) -> Option<&'static str> {
     })
 }
 
-fn run(cli: &Cli) -> Result<(), CliError> {
+fn dispatch(cli: &Cli) -> Result<i32, CliError> {
     let ctx = Ctx::for_binary(
         cli.common.clone(),
         cli.config.clone(),
@@ -41,8 +62,8 @@ fn run(cli: &Cli) -> Result<(), CliError> {
     if let Some(command) = profile_free(&cli.command) {
         ctx.no_profile(command)?;
     }
-    match &cli.command {
-        Command::Auth(cmd) => commands::auth::run(&ctx, cmd),
+    let done = match &cli.command {
+        Command::Auth(cmd) => return commands::auth::run(&ctx, cmd),
         Command::Patients(cmd) => commands::patients::run(&ctx, cmd),
         Command::Records(cmd) => commands::records::run(&ctx, cmd),
         Command::Api(args) => commands::api::run(&ctx, args),
@@ -100,5 +121,6 @@ fn run(cli: &Cli) -> Result<(), CliError> {
             output::json(&v);
             Ok(())
         }
-    }
+    };
+    done.map(|()| 0)
 }

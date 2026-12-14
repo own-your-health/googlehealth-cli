@@ -87,6 +87,9 @@ pub struct Session<'a, T: Transport> {
     tokens: std::cell::RefCell<TokenSet>,
     /// `None` for a sign-in that is not stored yet: it is an hour from its end.
     renewal: Option<Renewal<'a>>,
+    /// The run's renewals: the first that fails answers every later one, so
+    /// an export of many requests asks Google for a token once.
+    run: pk_cli_auth::reauth::RunRenewal,
     /// How a wait between tries is spent; the tests pass one that returns.
     pub sleep: fn(Duration),
 }
@@ -105,6 +108,7 @@ impl<'a, T: Transport> Session<'a, T> {
             api_base,
             tokens: std::cell::RefCell::new(tokens),
             renewal,
+            run: Default::default(),
             sleep: std::thread::sleep,
         }
     }
@@ -122,6 +126,36 @@ impl<'a, T: Transport> Session<'a, T> {
     /// token is still the one Google refused (another process may have
     /// renewed meanwhile); without, when the stored one is due.
     fn renew(&self, refused: Option<&str>) -> Result<(), CliError> {
+        self.run.renew(|| self.renew_once(refused))
+    }
+
+    /// Whether a renewal of this run failed: every later request gives the
+    /// same error.
+    pub fn renewal_failed(&self) -> bool {
+        self.run.failed()
+    }
+
+    /// Whether the sign-in this run read is still stored: `auth logout`,
+    /// `profiles remove` or `auth reset` in another process ends the run at
+    /// its next request, with nothing sent. The entry's file is looked at; no
+    /// key is read.
+    fn still_stored(&self) -> Result<(), CliError> {
+        let Some(r) = &self.renewal else {
+            return Ok(());
+        };
+        let entry = crate::vault::entry(&self.profile, &r.user);
+        if r.store.vault.contains(&entry)? {
+            return Ok(());
+        }
+        Err(CliError::Auth(format!(
+            "the sign-in of profile `{}` was removed while this command ran; nothing more was sent",
+            self.profile.name()
+        ))
+        .because(Reason::NoCredential)
+        .with_remedy(login_remedy(self.profile.name())))
+    }
+
+    fn renew_once(&self, refused: Option<&str>) -> Result<(), CliError> {
         let Some(r) = &self.renewal else {
             return Err(
                 CliError::Auth("Google refused the sign-in it had just given".into())
@@ -194,6 +228,7 @@ impl<'a, T: Transport> Session<'a, T> {
         let mut attempt = 0;
         loop {
             attempt += 1;
+            self.still_stored()?;
             let token = self.access_token()?;
             let req = build()
                 .header("Authorization", format!("Bearer {token}"))
