@@ -1094,7 +1094,7 @@ fn the_first_failed_renewal_ends_the_run() {
     let reads = mock.hits().len();
     let out = dir.path().join("out");
     std::fs::create_dir_all(&out).unwrap();
-    let _ = commands::records::run(
+    let e = commands::records::run(
         &c,
         &RecordsCmd::Export(ExportArgs {
             patient: None,
@@ -1107,6 +1107,11 @@ fn the_first_failed_renewal_ends_the_run() {
             output: Some(out.clone()),
         }),
     );
+    // The run's error is the renewal's: no type is read, and none is left as a
+    // skip of an export that says it is whole.
+    let e = e.unwrap_err();
+    assert_eq!(e.exit_code(), 5, "{e}");
+    assert!(e.message().contains("token endpoint"), "{e}");
     assert_eq!(hits(&mock, "/token"), tokens + 1, "asked for a token again");
     assert_eq!(
         mock.hits().len(),
@@ -1150,19 +1155,16 @@ fn a_run_whose_sign_in_was_removed_stops_at_its_next_request() {
     );
     // The request that was answering when it went, and none after.
     assert_eq!(mock.hits().len(), before + 1, "{e:?}");
-    match e {
-        Err(e) => assert_eq!(e.reason(), Some(pk_cli_core::Reason::NoCredential), "{e}"),
-        // The stream had begun: it ends incomplete, saying why.
-        Ok(()) => {
-            let end = lines(&out).last().unwrap().clone();
-            assert_eq!(end["complete"], false, "{end}");
-            assert!(
-                end["error"]["message"]
-                    .as_str()
-                    .unwrap()
-                    .contains("was removed"),
-                "{end}"
-            );
-        }
-    }
+    // The sign-in went before the stream began: the run's error says so, with
+    // the command that signs in again.
+    let e = e.unwrap_err();
+    assert_eq!(e.reason(), Some(pk_cli_core::Reason::NoCredential), "{e}");
+    assert!(
+        e.message().contains("was removed while this command ran"),
+        "{e}"
+    );
+    assert!(
+        e.remedy().unwrap().contains("auth login --profile adult1"),
+        "{e}"
+    );
 }

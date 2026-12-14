@@ -129,6 +129,12 @@ impl<'a, T: Transport> Session<'a, T> {
         self.run.renew(|| self.renew_once(refused))
     }
 
+    /// Whether a renewal of this run failed: every later request gives the
+    /// same error.
+    pub fn renewal_failed(&self) -> bool {
+        self.run.failed()
+    }
+
     /// Whether the sign-in this run read is still stored: `auth logout`,
     /// `profiles remove` or `auth reset` in another process ends the run at
     /// its next request, with nothing sent. The entry's file is looked at; no
