@@ -64,5 +64,5 @@ the e2e tests keep the vault in a folder of their own, its key in memory), opens
 ## Keychain
 
 Every new binary prompts once for the vault key. `googlehealth auth key`
-checks it with someone at the screen; `--no-dialog` never prompts. A
+raises that dialog once (answer Always Allow); `--no-dialog` never prompts. A
 `googlehealth` call that hangs is waiting on that dialog: stop calling it.
