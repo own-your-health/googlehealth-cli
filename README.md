@@ -117,7 +117,7 @@ and limits.
 | 0 | Done |
 | 1 | Something on this machine, the vault's key not given at a terminal among it: its Keychain dialog was denied there, or the keychain is locked. While the dialog is open the command waits |
 | 2 | Usage, `--profile` missing or unknown included |
-| 3 | A sign-in is missing, ended or refused, or was removed while the command ran (`no_credential`). Or the vault's key not given with nobody to answer: a read without a terminal that waited 60 seconds for its dialog (`GOOGLEHEALTH_KEYCHAIN_WAIT` sets another wait in seconds, `0` for none; do not run it again at once, since each run raises another dialog), `profiles leftovers` with `--no-dialog` or `--wait`, and `auth key` whenever it did not get the key. Answer the dialog, or run `googlehealth auth key` at the screen; a new sign-in does not help |
+| 3 | A sign-in is missing, ended or refused, or was removed while the command ran (`no_credential`). Or the vault's key not given because its dialog went unanswered: a read without a terminal that waited 60 seconds for its dialog (`GOOGLEHEALTH_KEYCHAIN_WAIT` sets another wait in seconds, `0` for none; do not run it again at once, since each run raises another dialog), `profiles leftovers` with `--no-dialog` or `--wait`, and `auth key` whenever it did not get the key. Answer the dialog, or run `googlehealth auth key` once; a new sign-in does not help |
 | 4 | Not found |
 | 5 | Google, or a keychain out of reach (`error.reason` `keychain_unreachable`: the process outlived its login session, or runs with another HOME), or another googlehealth holding the sign-in lock |
 | 6 | Needs a confirmation (`profiles remove`, `profiles leftovers --remove`, `auth reset`, `auth logout --revoke`): pass `--force` |
